@@ -1,4 +1,8 @@
 [alias]
+    # fzf の候補は一度変数に格納してから printf で渡すこと。
+    # Windows の fzf はパイプ入力中に全画面表示すると、矢印キーを押した
+    # 瞬間に終了することがあるため（fzf #3346）。
+
     # --- 0. ヘルプ機能 ---
     ha = "!git config --get-regexp '^aliasdoc\\.' | awk '{ \
         split($1, k, \".\"); name = substr($1, 10); \
@@ -21,8 +25,10 @@
 
     # fzfでローカルブランチを検索して切り替える
     swf = "!f() { \
-        branch=$(git branch --format='%(refname:short)' | \
-            fzf --height=90% --prompt='branch> ' \
+        candidates=$(git branch --format='%(refname:short)'); \
+        [ -n \"$candidates\" ] || return 0; \
+        branch=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='branch> ' \
                 --preview 'git log -5 --oneline --decorate --color=always {}'); \
         [ -n \"$branch\" ] || return 0; \
         git switch -- \"$branch\"; \
@@ -31,9 +37,11 @@
     # fzfで未追跡ファイルを選択して削除（確認あり）
     # 一覧は「ファイル名 (ディレクトリ)」+ TAB + 実パス に加工（選択値は2列目）
     cleanf = "!f() { \
-        files=$(git ls-files --others --exclude-standard --directory | \
-            awk '{ s=$0; sub(/\\/+$/, \"\", s); n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s%s  (%s)\\t%s\\n\", n, ($0 ~ /\\/$/ ? \"/\" : \"\"), d, $0 }' | \
-            fzf --multi --height=90% --prompt='delete untracked> ' \
+        candidates=$(git ls-files --others --exclude-standard --directory | \
+            awk '{ s=$0; sub(/\\/+$/, \"\", s); n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s%s  (%s)\\t%s\\n\", n, ($0 ~ /\\/$/ ? \"/\" : \"\"), d, $0 }'); \
+        [ -n \"$candidates\" ] || return 0; \
+        files=$(printf '%s\\n' \"$candidates\" | \
+            fzf --multi --prompt='delete untracked> ' \
                 --scheme=path --delimiter='\\t' --with-nth=1 \
                 --preview 'git diff --color=always --no-index -- /dev/null {2}'); \
         [ -n \"$files\" ] || return 0; \
@@ -70,9 +78,11 @@
     # fzfで変更ファイルを複数選択してステージング
     # 一覧は「ファイル名 (ディレクトリ)」+ TAB + 実パス に加工（選択値は2列目）
     af = "!f() { \
-        files=$({ git diff --name-only; git ls-files --others --exclude-standard; } | sort -u | \
-            awk '{ s=$0; sub(/\\/+$/, \"\", s); n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s%s  (%s)\\t%s\\n\", n, ($0 ~ /\\/$/ ? \"/\" : \"\"), d, $0 }' | \
-            fzf --multi --height=90% --prompt='stage files> ' \
+        candidates=$({ git diff --name-only; git ls-files --others --exclude-standard; } | sort -u | \
+            awk '{ s=$0; sub(/\\/+$/, \"\", s); n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s%s  (%s)\\t%s\\n\", n, ($0 ~ /\\/$/ ? \"/\" : \"\"), d, $0 }'); \
+        [ -n \"$candidates\" ] || return 0; \
+        files=$(printf '%s\\n' \"$candidates\" | \
+            fzf --multi --prompt='stage files> ' \
                 --scheme=path --delimiter='\\t' --with-nth=1 \
                 --preview 'git diff --color=always HEAD -- {2} || git diff --color=always --no-index -- /dev/null {2}'); \
         [ -n \"$files\" ] || return 0; \
@@ -82,9 +92,11 @@
     # fzfでステージ済みファイルを複数選択してステージ解除
     # 一覧は「ファイル名 (ディレクトリ)」+ TAB + 実パス に加工（選択値は2列目）
     unstagef = "!f() { \
-        files=$(git diff --cached --name-only | \
-            awk '{ s=$0; sub(/\\/+$/, \"\", s); n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s%s  (%s)\\t%s\\n\", n, ($0 ~ /\\/$/ ? \"/\" : \"\"), d, $0 }' | \
-            fzf --multi --height=90% --prompt='unstage files> ' \
+        candidates=$(git diff --cached --name-only | \
+            awk '{ s=$0; sub(/\\/+$/, \"\", s); n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s%s  (%s)\\t%s\\n\", n, ($0 ~ /\\/$/ ? \"/\" : \"\"), d, $0 }'); \
+        [ -n \"$candidates\" ] || return 0; \
+        files=$(printf '%s\\n' \"$candidates\" | \
+            fzf --multi --prompt='unstage files> ' \
                 --scheme=path --delimiter='\\t' --with-nth=1 \
                 --preview 'git diff --cached --color=always -- {2}'); \
         [ -n \"$files\" ] || return 0; \
@@ -93,8 +105,10 @@
 
     # fzfでコミットを選んでrevert（確認あり）
     revertf = "!f() { \
-        entry=$(git log --all --no-merges --color=never --format='%h %s' | \
-            fzf --height=90% --prompt='revert commit> ' \
+        candidates=$(git log --all --no-merges --color=never --format='%h %s'); \
+        [ -n \"$candidates\" ] || return 0; \
+        entry=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='revert commit> ' \
                 --preview 'git show --stat --oneline --color=always {1}'); \
         [ -n \"$entry\" ] || return 0; \
         commit=${entry%% *}; \
@@ -105,8 +119,10 @@
 
     # fzfでfixup対象のコミットを選択してfixupコミットを作成
     fixupf = "!f() { \
-        entry=$(git log --all --no-merges --color=never --format='%h %s' | \
-            fzf --height=90% --prompt='fixup target> ' \
+        candidates=$(git log --all --no-merges --color=never --format='%h %s'); \
+        [ -n \"$candidates\" ] || return 0; \
+        entry=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='fixup target> ' \
                 --preview 'git show --stat --oneline --color=always {1}'); \
         [ -n \"$entry\" ] || return 0; \
         git commit --fixup \"${entry%% *}\"; \
@@ -114,8 +130,10 @@
 
     # fzfで複数コミットを選択してcherry-pick
     cherryf = "!f() { \
-        entries=$(git log --all --no-merges --color=never --format='%h %s' | \
-            fzf --multi --height=90% --prompt='cherry-pick> ' \
+        candidates=$(git log --all --no-merges --color=never --format='%h %s'); \
+        [ -n \"$candidates\" ] || return 0; \
+        entries=$(printf '%s\\n' \"$candidates\" | \
+            fzf --multi --prompt='cherry-pick> ' \
                 --preview 'git show --stat --oneline --color=always {1}'); \
         [ -n \"$entries\" ] || return 0; \
         printf '%s\\n' \"$entries\" | awk '{print $1}' | awk '{a[NR]=$1} END {for (i=NR;i>=1;i--) print a[i]}' | while IFS= read -r c; do [ -n \"$c\" ] || continue; git cherry-pick -- \"$c\" || break; done; \
@@ -131,8 +149,10 @@
 
     # fzfでコミットを検索して詳細表示
     lgf = "!f() { \
-        entry=$(git log --all --color=never --format='%h %s (%cr) <%an>' | \
-            fzf --no-sort --height=90% --prompt='commit> ' \
+        candidates=$(git log --all --color=never --format='%h %s (%cr) <%an>'); \
+        [ -n \"$candidates\" ] || return 0; \
+        entry=$(printf '%s\\n' \"$candidates\" | \
+            fzf --no-sort --prompt='commit> ' \
                 --preview 'git show --stat --oneline --decorate --color=always {1}'); \
         [ -n \"$entry\" ] || return 0; \
         git show --color=always \"${entry%% *}\"; \
@@ -140,8 +160,10 @@
 
     # fzfでreflogを検索
     reflogf = "!f() { \
-        entry=$(git reflog --date=relative --format='%gd %h %gs (%cr)' | \
-            fzf --height=90% --prompt='reflog> ' \
+        candidates=$(git reflog --format='%gd %h %gs (%cr)'); \
+        [ -n \"$candidates\" ] || return 0; \
+        entry=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='reflog> ' \
                 --preview 'git show --stat --oneline --color=always {2}'); \
         [ -n \"$entry\" ] || return 0; \
         ref=${entry%% *}; git show --color=always \"$ref\"; \
@@ -150,9 +172,11 @@
     # fzfでファイルを選択して履歴を表示
     # 一覧は「ファイル名 (ディレクトリ)」+ TAB + 実パス に加工（選択値は2列目）
     filelogf = "!f() { \
-        file=$(git ls-files | \
-            awk '{ s=$0; sub(/\\/+$/, \"\", s); n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s%s  (%s)\\t%s\\n\", n, ($0 ~ /\\/$/ ? \"/\" : \"\"), d, $0 }' | \
-            fzf --height=90% --prompt='file history> ' \
+        candidates=$(git ls-files | \
+            awk '{ s=$0; sub(/\\/+$/, \"\", s); n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s%s  (%s)\\t%s\\n\", n, ($0 ~ /\\/$/ ? \"/\" : \"\"), d, $0 }'); \
+        [ -n \"$candidates\" ] || return 0; \
+        file=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='file history> ' \
                 --scheme=path --delimiter='\\t' --with-nth=1 \
                 --preview 'git log --follow --oneline --decorate --color=always -- {2}' | \
             cut -f2); \
@@ -191,9 +215,11 @@
 
     # fzfでリモートブランチを選択して追跡ブランチを作成・切り替え
     rbf = "!f() { \
-        remote=$(git for-each-ref --format='%(refname:short)' refs/remotes | \
-            grep -v '/HEAD$' | \
-            fzf --height=90% --prompt='remote branch> ' --preview 'git log -5 --oneline --decorate --color=always {}'); \
+        candidates=$(git for-each-ref --format='%(refname:short)' refs/remotes | \
+            grep -v '/HEAD$'); \
+        [ -n \"$candidates\" ] || return 0; \
+        remote=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='remote branch> ' --preview 'git log -5 --oneline --decorate --color=always {}'); \
         [ -n \"$remote\" ] || return 0; \
         local_branch=${remote#*/}; \
         if git show-ref --verify --quiet \"refs/heads/$local_branch\"; then \
@@ -211,9 +237,11 @@
         default_ref=$(git symbolic-ref refs/remotes/origin/HEAD) || return 1; \
         default_branch=${default_ref#refs/remotes/origin/}; \
         current=$(git branch --show-current); \
-        branches=$(git branch --merged \"origin/$default_branch\" --format='%(refname:short)' | \
-            grep -Fxv \"$default_branch\" | grep -Fxv \"$current\" | \
-            fzf --multi --height=90% --prompt='merged branches> ' \
+        candidates=$(git branch --merged \"origin/$default_branch\" --format='%(refname:short)' | \
+            grep -Fxv \"$default_branch\" | grep -Fxv \"$current\"); \
+        [ -n \"$candidates\" ] || return 0; \
+        branches=$(printf '%s\\n' \"$candidates\" | \
+            fzf --multi --prompt='merged branches> ' \
                 --preview 'git log -3 --oneline --decorate --color=always {}'); \
         [ -n \"$branches\" ] || return 0; \
         printf '%s\\n' \"$branches\"; \
@@ -227,8 +255,10 @@
     # fzfでブランチを選択して現在のブランチにマージ
     mergef = "!f() { \
         current=$(git branch --show-current); \
-        branch=$(git branch --format='%(refname:short)' | grep -Fxv \"$current\" | \
-            fzf --height=90% --prompt='merge branch> ' \
+        candidates=$(git branch --format='%(refname:short)' | grep -Fxv \"$current\"); \
+        [ -n \"$candidates\" ] || return 0; \
+        branch=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='merge branch> ' \
                 --preview 'git log --oneline --decorate --color=always -20 HEAD..{}'); \
         [ -n \"$branch\" ] || return 0; \
         git merge -- \"$branch\"; \
@@ -237,8 +267,10 @@
     # fzfでブランチを選択して削除（確認あり）
     brdf = "!f() { \
         current=$(git branch --show-current); \
-        branches=$(git branch --format='%(refname:short)' | grep -Fxv \"$current\" | \
-            fzf --multi --height=90% --prompt='delete branches> ' \
+        candidates=$(git branch --format='%(refname:short)' | grep -Fxv \"$current\"); \
+        [ -n \"$candidates\" ] || return 0; \
+        branches=$(printf '%s\\n' \"$candidates\" | \
+            fzf --multi --prompt='delete branches> ' \
                 --preview 'git log -3 --oneline --decorate --color=always {}'); \
         [ -n \"$branches\" ] || return 0; \
         printf '%s\\n' \"$branches\"; \
@@ -318,8 +350,10 @@
 
     # worktreeのパスを選択してクリップボードにコピー
     wtp = "!f() { \
-        path=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10)}' | \
-            fzf --height=90% --prompt='worktree> '); \
+        candidates=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10)}'); \
+        [ -n \"$candidates\" ] || return 0; \
+        path=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='worktree> '); \
         [ -n \"$path\" ] || return 0; \
         if command -v clip.exe >/dev/null 2>&1; then printf '%s' \"$path\" | clip.exe; \
         elif command -v clip >/dev/null 2>&1; then printf '%s' \"$path\" | clip; \
@@ -330,8 +364,10 @@
 
     # fzfで既存ブランチを選択してworktreeに展開
     wtaf = "!f() { \
-        branch=$(git branch --format='%(refname:short)' | \
-            fzf --height=90% --prompt='worktree branch> ' \
+        candidates=$(git branch --format='%(refname:short)'); \
+        [ -n \"$candidates\" ] || return 0; \
+        branch=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='worktree branch> ' \
                 --preview 'git log -5 --oneline --decorate --color=always {}'); \
         [ -n \"$branch\" ] || return 0; \
         repo_root=$(git rev-parse --show-toplevel) || return 1; \
@@ -344,8 +380,10 @@
 
     # fzfでworktreeを選択して削除（確認あり）
     wtrf = "!f() { \
-        path=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10)}' | tail -n +2 | \
-            fzf --height=90% --prompt='remove worktree> ' \
+        candidates=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10)}' | tail -n +2); \
+        [ -n \"$candidates\" ] || return 0; \
+        path=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='remove worktree> ' \
                 --preview 'git -C {} status -sb && git -C {} log -3 --oneline --decorate --color=always'); \
         [ -n \"$path\" ] || return 0; \
         printf 'Remove worktree %s? [y/N] ' \"$path\"; read -r answer < /dev/tty; \
@@ -366,16 +404,20 @@
 
     # fzfでstashを検索して適用（削除しない）
     saf = "!f() { \
-        entry=$(git stash list --format='%gd %gs' | \
-            fzf --height=90% --prompt='stash> ' --preview 'git stash show --stat --color=always {1}'); \
+        candidates=$(git stash list --format='%gd %gs'); \
+        [ -n \"$candidates\" ] || return 0; \
+        entry=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='stash> ' --preview 'git stash show --stat --color=always {1}'); \
         [ -n \"$entry\" ] || return 0; \
         git stash apply \"${entry%% *}\"; \
     }; f"
 
     # fzfでstashを選択して削除
     sdf = "!f() { \
-        entry=$(git stash list --format='%gd %gs' | \
-            fzf --height=90% --prompt='drop stash> ' --preview 'git stash show --stat --color=always {1}'); \
+        candidates=$(git stash list --format='%gd %gs'); \
+        [ -n \"$candidates\" ] || return 0; \
+        entry=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='drop stash> ' --preview 'git stash show --stat --color=always {1}'); \
         [ -n \"$entry\" ] || return 0; \
         stash=${entry%% *}; \
         printf 'Drop %s? [y/N] ' \"$stash\"; read -r answer < /dev/tty; \
@@ -391,8 +433,10 @@
 
     # fzfで基点を選択してautosquashリベース
     riaf = "!f() { \
-        entry=$(git log --color=never --format='%h %s' | \
-            fzf --height=90% --prompt='rebase base> ' \
+        candidates=$(git log --color=never --format='%h %s'); \
+        [ -n \"$candidates\" ] || return 0; \
+        entry=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='rebase base> ' \
                 --preview 'git show --stat --oneline --color=always {1}'); \
         [ -n \"$entry\" ] || return 0; \
         GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash \"${entry%% *}\"; \
@@ -401,9 +445,11 @@
     # fzfで未ステージ差分を表示
     # 一覧は「ファイル名 (ディレクトリ)」+ TAB + 実パス に加工（選択値は2列目）
     dfu = "!f() { \
-        file=$(git diff --name-only | \
-            awk '{ s=$0; sub(/\\/+$/, \"\", s); n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s%s  (%s)\\t%s\\n\", n, ($0 ~ /\\/$/ ? \"/\" : \"\"), d, $0 }' | \
-            fzf --height=90% --prompt='unstaged diff> ' \
+        candidates=$(git diff --name-only | \
+            awk '{ s=$0; sub(/\\/+$/, \"\", s); n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s%s  (%s)\\t%s\\n\", n, ($0 ~ /\\/$/ ? \"/\" : \"\"), d, $0 }'); \
+        [ -n \"$candidates\" ] || return 0; \
+        file=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='unstaged diff> ' \
                 --scheme=path --delimiter='\\t' --with-nth=1 \
                 --preview 'git diff --color=always -- {2}' | \
             cut -f2); \
@@ -413,9 +459,11 @@
     # fzfでステージ済み差分を表示
     # 一覧は「ファイル名 (ディレクトリ)」+ TAB + 実パス に加工（選択値は2列目）
     dfs = "!f() { \
-        file=$(git diff --cached --name-only | \
-            awk '{ s=$0; sub(/\\/+$/, \"\", s); n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s%s  (%s)\\t%s\\n\", n, ($0 ~ /\\/$/ ? \"/\" : \"\"), d, $0 }' | \
-            fzf --height=90% --prompt='staged diff> ' \
+        candidates=$(git diff --cached --name-only | \
+            awk '{ s=$0; sub(/\\/+$/, \"\", s); n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s%s  (%s)\\t%s\\n\", n, ($0 ~ /\\/$/ ? \"/\" : \"\"), d, $0 }'); \
+        [ -n \"$candidates\" ] || return 0; \
+        file=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='staged diff> ' \
                 --scheme=path --delimiter='\\t' --with-nth=1 \
                 --preview 'git diff --cached --color=always -- {2}' | \
             cut -f2); \
@@ -424,15 +472,19 @@
 
     # fzfで2コミット間の変更ファイルを選択
     rangef = "!f() { \
-        base_entry=$(git log --all --color=never --format='%h %s' | \
-            fzf --height=90% --prompt='base commit> ' --preview 'git show --stat --oneline --color=always {1}'); \
+        candidates=$(git log --all --color=never --format='%h %s'); \
+        [ -n \"$candidates\" ] || return 0; \
+        base_entry=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='base commit> ' --preview 'git show --stat --oneline --color=always {1}'); \
         [ -n \"$base_entry\" ] || return 0; base=${base_entry%% *}; \
-        target_entry=$(git log --all --color=never --format='%h %s' | \
-            fzf --height=90% --prompt='target commit> ' --preview 'git show --stat --oneline --color=always {1}'); \
+        target_entry=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='target commit> ' --preview 'git show --stat --oneline --color=always {1}'); \
         [ -n \"$target_entry\" ] || return 0; target=${target_entry%% *}; \
-        file=$(git diff --name-only \"$base\" \"$target\" | \
-            awk '{ s=$0; sub(/\\/+$/, \"\", s); n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s%s  (%s)\\t%s\\n\", n, ($0 ~ /\\/$/ ? \"/\" : \"\"), d, $0 }' | \
-            fzf --height=90% --prompt='changed files> ' \
+        file_candidates=$(git diff --name-only \"$base\" \"$target\" | \
+            awk '{ s=$0; sub(/\\/+$/, \"\", s); n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s%s  (%s)\\t%s\\n\", n, ($0 ~ /\\/$/ ? \"/\" : \"\"), d, $0 }'); \
+        [ -n \"$file_candidates\" ] || return 0; \
+        file=$(printf '%s\\n' \"$file_candidates\" | \
+            fzf --prompt='changed files> ' \
                 --scheme=path --delimiter='\\t' --with-nth=1 \
                 --preview 'git diff --color=always '\"$base\"' '\"$target\"' -- {2}' | \
             cut -f2); \
@@ -442,9 +494,11 @@
     # fzfでコンフリクトファイルを選択してマージツールを起動
     # 一覧は「ファイル名 (ディレクトリ)」+ TAB + 実パス に加工（選択値は2列目）
     conff = "!f() { \
-        file=$(git diff --name-only --diff-filter=U | \
-            awk '{ s=$0; sub(/\\/+$/, \"\", s); n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s%s  (%s)\\t%s\\n\", n, ($0 ~ /\\/$/ ? \"/\" : \"\"), d, $0 }' | \
-            fzf --height=90% --prompt='conflict> ' \
+        candidates=$(git diff --name-only --diff-filter=U | \
+            awk '{ s=$0; sub(/\\/+$/, \"\", s); n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s%s  (%s)\\t%s\\n\", n, ($0 ~ /\\/$/ ? \"/\" : \"\"), d, $0 }'); \
+        [ -n \"$candidates\" ] || return 0; \
+        file=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='conflict> ' \
                 --scheme=path --delimiter='\\t' --with-nth=1 \
                 --preview 'git diff --cc --color=always -- {2}' | \
             cut -f2); \
@@ -466,8 +520,10 @@
 
     # fzfでコミットを選択してハッシュをコピー
     hhf = "!f() { \
-        entry=$(git log --color=never --format='%h %s (%cr) <%an>' | \
-            fzf --no-sort --height=90% --prompt='commit hash> ' \
+        candidates=$(git log --color=never --format='%h %s (%cr) <%an>'); \
+        [ -n \"$candidates\" ] || return 0; \
+        entry=$(printf '%s\\n' \"$candidates\" | \
+            fzf --no-sort --prompt='commit hash> ' \
                 --preview 'git show --stat --oneline --decorate --color=always {1}'); \
         [ -n \"$entry\" ] || return 0; \
         full=$(git rev-parse --verify --quiet \"${entry%% *}^{commit}\") || return 1; \

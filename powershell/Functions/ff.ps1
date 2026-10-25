@@ -10,55 +10,74 @@ function ff {
         }
     }
 
-    # カレントディレクトリ以下を検索
-    # .gitignore 等で除外されたファイルは通常検索対象外
-    $items = @(
-        fd --hidden `
-            --exclude .git `
-            --exclude node_modules `
-            --exclude .venv `
-            --exclude __pycache__ `
-            . .
-    )
+    # fd / fzf は UTF-8 で入出力するが、Windows のコンソール既定は
+    # Shift-JIS (CP932) のことがある。日本語パスが文字化けしないよう
+    # ネイティブコマンドの入出力エンコーディングを一時的に UTF-8 にする。
+    $utf8 = [System.Text.UTF8Encoding]::new($false)
+    $oldConsoleEncoding = [Console]::OutputEncoding
+    $oldOutputEncoding = $OutputEncoding
 
-    if ($LASTEXITCODE -ne 0 -or $items.Count -eq 0) {
-        Write-Host '検索対象がありません。'
-        return
-    }
+    try {
+        [Console]::OutputEncoding = $utf8
+        $OutputEncoding = $utf8
 
-    # 一覧は「ファイル名 (ディレクトリ)」+ TAB + 実パス に加工する
-    # （深いパスでもファイル名が隠れないようにするため。選択値はTAB区切りの2列目を使う）
-    $display = foreach ($item in $items) {
-        $trimmed = $item.TrimEnd('/', '\')
-        $slashIndex = $trimmed.LastIndexOfAny([char[]]@('/', '\'))
-        if ($slashIndex -ge 0) {
-            $name = $trimmed.Substring($slashIndex + 1)
-            $dir = $trimmed.Substring(0, $slashIndex) -replace '^[.][/\\]', ''
+        # カレントディレクトリ以下を検索
+        # .gitignore 等で除外されたファイルは通常検索対象外
+        $items = @(
+            fd --hidden `
+                --exclude .git `
+                --exclude node_modules `
+                --exclude .venv `
+                --exclude __pycache__ `
+                . .
+        )
+
+        if ($LASTEXITCODE -ne 0 -or $items.Count -eq 0) {
+            Write-Host '検索対象がありません。'
+            return
         }
-        else {
-            $name = $trimmed
-            $dir = '.'
-        }
-        $suffix = if ($item.EndsWith('/') -or $item.EndsWith('\')) { '/' } else { '' }
-        "$name$suffix  ($dir)`t$item"
-    }
 
-    # fzf: Enter または Ctrl+E で選択を返す
-    $result = @(
-        $display | fzf `
-            --layout=reverse `
-            --height=80% `
-            --border `
-            --scheme=path `
-            --delimiter='\t' `
-            --with-nth=1 `
-            --prompt='ff> ' `
-            --header='Enter: 開く/移動  |  Ctrl+E: 実行  |  Esc: キャンセル' `
-            --with-shell 'sh -c' `
-            --preview='bat --color=always --style=numbers -- {2} 2>/dev/null' `
-            --preview-window='right,50%,border-left' `
-            --expect=ctrl-e
-    )
+        # 一覧は「ファイル名 (ディレクトリ)」+ TAB + 実パス に加工する
+        # （深いパスでもファイル名が隠れないようにするため。選択値はTAB区切りの2列目を使う）
+        $display = foreach ($item in $items) {
+            $trimmed = $item.TrimEnd('/', '\')
+            $slashIndex = $trimmed.LastIndexOfAny([char[]]@('/', '\'))
+            if ($slashIndex -ge 0) {
+                $name = $trimmed.Substring($slashIndex + 1)
+                $dir = $trimmed.Substring(0, $slashIndex) -replace '^[.][/\\]', ''
+            }
+            else {
+                $name = $trimmed
+                $dir = '.'
+            }
+            $suffix = if ($item.EndsWith('/') -or $item.EndsWith('\')) { '/' } else { '' }
+            "$name$suffix  ($dir)`t$item"
+        }
+
+        # fzf: Enter で開く・移動、Ctrl+E で実行
+        # --height は指定しない。Windows の fzf は --height を付けると
+        # LightRenderer になり、IME の変換確定 Enter が ESC として届いたり、
+        # 確定した日本語が文字化けしたりする（fzf #3799 / #3951）。
+        # 全画面の tcell レンダラーなら日本語入力と Enter が正しく動く。
+        $result = @(
+            $display | fzf `
+                --layout=reverse `
+                --border `
+                --scheme=path `
+                --delimiter='\t' `
+                --with-nth=1 `
+                --prompt='ff> ' `
+                --header='Enter: 開く/移動  |  Ctrl+E: 実行  |  Esc: 中止' `
+                --with-shell 'sh -c' `
+                --preview='bat --color=always --style=numbers -- {2} 2>/dev/null' `
+                --preview-window='right,50%,border-left' `
+                --expect=ctrl-e
+        )
+    }
+    finally {
+        [Console]::OutputEncoding = $oldConsoleEncoding
+        $OutputEncoding = $oldOutputEncoding
+    }
 
     if ($result.Count -eq 0) {
         return

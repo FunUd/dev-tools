@@ -10,58 +10,74 @@ function gwt {
         }
     }
 
-    # git リポジトリの中か確認
-    git rev-parse --show-toplevel *> $null
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning 'git リポジトリの中ではありません。'
-        return
-    }
+    # git / fzf は UTF-8 で入出力するため、日本語の worktree パスや
+    # ブランチ名が文字化けしないよう、ネイティブコマンドの入出力
+    # エンコーディングを一時的に UTF-8 にする。
+    $utf8 = [System.Text.UTF8Encoding]::new($false)
+    $oldConsoleEncoding = [Console]::OutputEncoding
+    $oldOutputEncoding = $OutputEncoding
 
-    # worktree 一覧を解析（porcelain 形式）
-    $entries = [System.Collections.Generic.List[object]]::new()
-    foreach ($line in @(git worktree list --porcelain)) {
-        if ($line -like 'worktree *') {
-            $entries.Add([pscustomobject]@{
-                    Path   = $line.Substring(9).Trim()
-                    Branch = 'detached'
-                    Bare   = $false
-                })
-            continue
+    try {
+        [Console]::OutputEncoding = $utf8
+        $OutputEncoding = $utf8
+
+        # git リポジトリの中か確認
+        git rev-parse --show-toplevel *> $null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning 'git リポジトリの中ではありません。'
+            return
         }
-        if ($entries.Count -eq 0 -or [string]::IsNullOrEmpty($line)) { continue }
-        $cur = $entries[-1]
-        if ($line -like 'branch *') { $cur.Branch = $line.Substring(7) -replace '^refs/heads/', '' }
-        elseif ($line -eq 'bare') { $cur.Bare = $true }
-    }
-    $entries = @($entries | Where-Object { -not $_.Bare })
 
-    if ($entries.Count -le 1) {
-        Write-Host 'このリポジトリには worktree が1つだけです。'
-        return
-    }
+        # worktree 一覧を解析（porcelain 形式）
+        $entries = [System.Collections.Generic.List[object]]::new()
+        foreach ($line in @(git worktree list --porcelain)) {
+            if ($line -like 'worktree *') {
+                $entries.Add([pscustomobject]@{
+                        Path   = $line.Substring(9).Trim()
+                        Branch = 'detached'
+                        Bare   = $false
+                    })
+                continue
+            }
+            if ($entries.Count -eq 0 -or [string]::IsNullOrEmpty($line)) { continue }
+            $cur = $entries[-1]
+            if ($line -like 'branch *') { $cur.Branch = $line.Substring(7) -replace '^refs/heads/', '' }
+            elseif ($line -eq 'bare') { $cur.Bare = $true }
+        }
+        $entries = @($entries | Where-Object { -not $_.Bare })
 
-    # 表示行（フォルダ名 + ブランチ）とパス（隠しフィールド）をタブ区切りで作る
-    $current = ((git rev-parse --show-toplevel) -replace '\\', '/').TrimEnd('/')
-    $items = foreach ($e in $entries) {
-        $mark = if ($e.Path.TrimEnd('/') -eq $current) { '*' } else { ' ' }
-        "$mark $(Split-Path -Leaf $e.Path)  [$($e.Branch)]`t$($e.Path)"
-    }
+        if ($entries.Count -le 1) {
+            Write-Host 'このリポジトリには worktree が1つだけです。'
+            return
+        }
 
-    # fzf: Enter または Ctrl+E で選択を返す
-    $result = @(
-        $items | fzf --no-sort `
-            --delimiter='\t' `
-            --with-nth=1 `
-            --layout=reverse `
-            --height=80% `
-            --border `
-            --scheme=path `
-            --prompt='worktree> ' `
-            --header='Enter: 移動  |  Ctrl+E: VS Code で開く  |  Esc: キャンセル' `
-            --expect=ctrl-e `
-            --with-shell 'sh -c' `
-            --preview='git -C {2} -c color.status=always status -sb 2>/dev/null; git -C {2} log -5 --oneline --decorate --color=always 2>/dev/null'
-    )
+        # 表示行（フォルダ名 + ブランチ）とパス（隠しフィールド）をタブ区切りで作る
+        $current = ((git rev-parse --show-toplevel) -replace '\\', '/').TrimEnd('/')
+        $items = foreach ($e in $entries) {
+            $mark = if ($e.Path.TrimEnd('/') -eq $current) { '*' } else { ' ' }
+            "$mark $(Split-Path -Leaf $e.Path)  [$($e.Branch)]`t$($e.Path)"
+        }
+
+        # fzf: Enter または Ctrl+E で選択を返す
+        # --height は指定しない（Windows の LightRenderer は日本語 IME 入力を壊すため）。
+        $result = @(
+            $items | fzf --no-sort `
+                --delimiter='\t' `
+                --with-nth=1 `
+                --layout=reverse `
+                --border `
+                --scheme=path `
+                --prompt='worktree> ' `
+                --header='Enter: 移動  |  Ctrl+E: VS Code で開く  |  Esc: 中止' `
+                --expect=ctrl-e `
+                --with-shell 'sh -c' `
+                --preview='git -C {2} -c color.status=always status -sb 2>/dev/null; git -C {2} log -5 --oneline --decorate --color=always 2>/dev/null'
+        )
+    }
+    finally {
+        [Console]::OutputEncoding = $oldConsoleEncoding
+        $OutputEncoding = $oldOutputEncoding
+    }
 
     if ($result.Count -eq 0) {
         return
