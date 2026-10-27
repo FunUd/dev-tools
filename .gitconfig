@@ -147,9 +147,9 @@
     lgs = log --graph --stat --name-status --pretty=format:'%C(yellow)commit %h%Creset%C(auto)%d%Creset%nAuthor: %an <%ae>%nDate:   %cd%n%n    %s%n'
     lgh = !"sh -c 'if [ -z \"$1\" ]; then echo \"使い方: git lgh <検索語>\" >&2; exit 2; fi; git log --graph --all --pretty=format:\"%C(yellow)%h%Creset -%C(auto)%d%Creset %s %C(green)(%cr) %C(bold blue)<%an>%Creset\" -G\"$@\"' -"
 
-    # fzfでコミットを検索して詳細表示
+    # 現在のブランチのコミットをfzfで検索して詳細表示
     lgf = "!f() { \
-        candidates=$(git log --all --color=never --format='%h %s (%cr) <%an>'); \
+        candidates=$(git log --color=never --format='%h %s (%cr) <%an>'); \
         [ -n \"$candidates\" ] || return 0; \
         entry=$(printf '%s\\n' \"$candidates\" | \
             fzf --no-sort --prompt='commit> ' \
@@ -597,7 +597,7 @@
     lgn = 52|ログ・履歴|直近10件の履歴を表示する / 使い方: git lgn
     last = 53|ログ・履歴|直近コミットの要約と統計を表示する / 使い方: git last
     lgs = 54|ログ・履歴|ファイル変更統計付きでログを表示する / 使い方: git lgs
-    lgf = 55|ログ・履歴|fzfでコミットを検索して詳細表示する / 使い方: git lgf
+    lgf = 55|ログ・履歴|現在のブランチのコミットをfzfで検索して詳細表示する / 使い方: git lgf
     lgh = 56|ログ・履歴|差分内容から正規表現で検索する / 使い方: git lgh <検索語>
     reflogf = 59|ログ・履歴|reflogを検索して選択地点を表示する / 使い方: git reflogf
     filelogf = 60|ログ・履歴|ファイルを選択して履歴を表示する / 使い方: git filelogf
