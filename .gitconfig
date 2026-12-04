@@ -4,17 +4,35 @@
     # 瞬間に終了することがあるため（fzf #3346）。
 
     # --- 0. ヘルプ機能 ---
-    ha = "!git config --get-regexp '^aliasdoc\\.' | awk '{ \
-        split($1, k, \".\"); name = substr($1, 10); \
-        val = substr($0, length($1) + 2); \
-        split(val, parts, \"|\"); \
-        order = parts[1]; group = parts[2]; \
-        split(parts[3], desc, \" / 使い方: \"); \
-        printf \"%s\\t%s\\t%s\\t%s\\t%s\\n\", order, group, name, desc[1], desc[2] \
-    }' | sort -t $'\\t' -k1,1n -k3,3 | awk -F $'\\t' -v OFS=$'\\t' 'BEGIN { print \"コマンド\\t用途\\t使い方\" } { \
-        if ($2 != prev) { if (prev != \"\") print \"\"; print \"【\" $2 \"】\"; prev = $2 } \
-        print $3, $4, $5 \
-    }' | column -t -s $'\\t'"
+    ha = "!f() { \
+        docs=$(git config --get-regexp '^aliasdoc\\.') || { echo 'Error: alias documentation could not be read.' >&2; return 1; }; \
+        candidates=$(printf '%s\\n' \"$docs\" | awk '{ \
+            split($1, k, \".\"); name = substr($1, 10); \
+            val = substr($0, length($1) + 2); \
+            split(val, parts, \"|\"); \
+            order = parts[1]; group = parts[2]; \
+            split(parts[3], desc, \" / 使い方: \"); \
+            printf \"%s\\t%s\\t%s\\t%s\\t%s\\n\", order, group, name, desc[1], desc[2] \
+        }' | sort -t $'\\t' -k1,1n -k3,3) || return $?; \
+        if [ \"$#\" -eq 1 ] && [ \"$1\" = '--all' ]; then \
+            printf '%s\\n' \"$candidates\" | awk -F $'\\t' -v OFS=$'\\t' 'BEGIN { print \"コマンド\\t用途\\t使い方\" } { \
+                if ($2 != prev) { if (prev != \"\") print \"\"; print \"【\" $2 \"】\"; prev = $2 } \
+                print $3, $4, $5 \
+            }' | column -t -s $'\\t'; \
+            return $?; \
+        fi; \
+        command -v fzf >/dev/null 2>&1 || { echo 'Error: git haには fzf が必要です。' >&2; return 1; }; \
+        selected=$(printf '%s\\n' \"$candidates\" | \
+            fzf --no-sort --prompt='git help> ' --query=\"$*\" \
+                --delimiter=$'\\t' --with-nth='2,3,4' \
+                --header='コマンド名・分類・用途を検索 / Enterで選択' \
+                --preview 'printf \"用途: %s\\n\\n使い方: %s\\n\" {4} {5}' \
+                --preview-window='right:55%:wrap' --with-shell='sh -c'); \
+        fzf_status=$?; \
+        case \"$fzf_status\" in 0) ;; 1|130) return 0 ;; *) return \"$fzf_status\" ;; esac; \
+        [ -n \"$selected\" ] || return 0; \
+        printf '%s\\n' \"$selected\" | awk -F $'\\t' '{ printf \"git %s\\n用途: %s\\n使い方: %s\\n\", $3, $4, $5 }'; \
+    }; f"
 
     # --- 1. switch / restore ---
     sw = switch
@@ -564,11 +582,51 @@
     cfe = !"git diff --name-only -z --diff-filter=U | xargs -0 -r code --wait"
 
     # --- 10. その他 ---
-    rdb = !"sh -c 'ref=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null) || { echo \"Error: origin/HEAD が未設定です。\" >&2; exit 1; }; git fetch origin --prune && git rebase \"${ref#refs/remotes/}\" --autostash'"
+    rdb = "!f() { \
+        rebase_merge=$(git rev-parse --git-path rebase-merge) || return $?; \
+        rebase_apply=$(git rev-parse --git-path rebase-apply) || return $?; \
+        if [ -d \"$rebase_merge\" ] || [ -d \"$rebase_apply\" ] || \
+            git rev-parse --verify --quiet MERGE_HEAD >/dev/null || \
+            git rev-parse --verify --quiet CHERRY_PICK_HEAD >/dev/null; then \
+            echo 'Error: 進行中のrebase、merge、cherry-pickを先に完了または中止してください。' >&2; return 1; \
+        fi; \
+        current_branch=$(git symbolic-ref --quiet --short HEAD) || { echo 'Error: detached HEADでは実行できません。' >&2; return 1; }; \
+        unmerged=$(git diff --name-only --diff-filter=U) || return $?; \
+        if [ -n \"$unmerged\" ]; then echo 'Error: 未解決の競合を先に解決してください。' >&2; return 1; fi; \
+        untracked=$(git ls-files --others --exclude-standard) || return $?; \
+        if [ -n \"$untracked\" ]; then \
+            echo 'Error: 未追跡ファイルはautostashされません。先に git stash -u などで退避してください。' >&2; return 1; \
+        fi; \
+        git fetch origin --prune || return $?; \
+        if ! git remote set-head origin --auto; then \
+            echo 'Error: originのデフォルトブランチを特定できません。' >&2; return 1; \
+        fi; \
+        ref=$(git symbolic-ref --quiet refs/remotes/origin/HEAD) || { echo 'Error: origin/HEAD が未設定です。' >&2; return 1; }; \
+        upstream=${ref#refs/remotes/}; \
+        if ! git rev-parse --verify --quiet \"${upstream}^{commit}\" >/dev/null; then \
+            echo \"Error: rebase先 [$upstream] が見つかりません。\" >&2; return 1; \
+        fi; \
+        printf '注意: ブランチ [%s] をrebaseします。共有済みコミットはpushに --force-with-lease が必要になる場合があります。\\n' \"$current_branch\"; \
+        git rebase --autostash \"$upstream\"; \
+        rebase_status=$?; \
+        if [ \"$rebase_status\" -ne 0 ]; then \
+            if [ -d \"$rebase_merge\" ] || [ -d \"$rebase_apply\" ]; then \
+                echo 'Rebaseが停止しました。競合を解決して git add 後に git rebase --continue、取り消す場合は git rebase --abort を実行してください。' >&2; \
+            fi; \
+            return \"$rebase_status\"; \
+        fi; \
+        unmerged=$(git diff --name-only --diff-filter=U) || return $?; \
+        if [ -n \"$unmerged\" ]; then \
+            echo 'Error: rebaseは完了しましたが、autostashの再適用で競合しました。作業内容はstashに保持されています。競合を解決し、git stash listでstashを確認してください。' >&2; \
+            git status --short; \
+            git stash list --grep=autostash; \
+            return 1; \
+        fi; \
+    }; f"
 
 
 [aliasdoc]
-    ha = 00|ヘルプ|エイリアスの一覧と用途を表示 / 使い方: git ha
+    ha = 00|ヘルプ|fzfでコマンドを検索（--allで一覧表示） / 使い方: git ha [検索語|--all]
 
     # --- 切り替え・復元 ---
     sw = 10|切り替え・復元|ブランチを切り替える / 使い方: git sw <ブランチ名>
@@ -641,4 +699,4 @@
     hhf = 106|分析・調査|fzfでコミットを選択してハッシュをコピーする / 使い方: git hhf
 
     # --- その他 ---
-    rdb = 113|その他|originのデフォルトブランチを取得してrebaseする / 使い方: git rdb
+    rdb = 113|その他|originの既定ブランチへrebaseする（未追跡ファイルはgit stash -u、競合時は案内） / 使い方: git rdb
