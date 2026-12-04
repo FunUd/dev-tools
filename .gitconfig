@@ -20,7 +20,7 @@
             }'; \
             return $?; \
         fi; \
-        if [ \"$#\" -eq 1 ] && [ \"$1\" = '--all' ]; then \
+        if [ \"$#\" -eq 1 ] && { [ \"$1\" = '--all' ] || [ \"$1\" = '-all' ]; }; then \
             printf '%s\\n' \"$candidates\" | awk -F $'\\t' -v OFS=$'\\t' 'BEGIN { print \"コマンド\\t用途\\t使い方\" } { \
                 if ($2 != prev) { if (prev != \"\") print \"\"; print \"【\" $2 \"】\"; prev = $2 } \
                 print $3, $4, $5 \
@@ -228,7 +228,7 @@
             case \"$1\" in \
                 --stat|-stat|-s) show_stat=1 ;; \
                 --all|-all|-a) show_all=1 ;; \
-                *[!0-9]*|'') echo \"使い方: git lga [件数] [--stat] [--all]\" >&2; return 2 ;; \
+                *[!0-9]*|'') echo \"使い方: git lga [件数] [--stat|-stat] [--all|-all]\" >&2; return 2 ;; \
                 *) count=$1 ;; \
             esac; \
             shift; \
@@ -688,7 +688,7 @@
 
 
 [aliasdoc]
-    ha = 00|ヘルプ|fzfでカテゴリとコマンドを選択してコピー（--allで一覧表示） / 使い方: git ha [検索語|--all]
+    ha = 00|ヘルプ|fzfでカテゴリとコマンドを選択してコピー（--all / -allで一覧表示） / 使い方: git ha [検索語|--all|-all]
 
     # --- 切り替え・復元 ---
     sw = 10|切り替え・復元|ブランチを切り替える / 使い方: git sw <ブランチ名>
@@ -724,7 +724,7 @@
 
     # --- ログ・履歴 ---
     lg = 50|ログ・履歴|履歴を簡易グラフ表示する / 使い方: git lg
-    lga = 51|ログ・履歴|履歴を件数制限してグラフ表示（既定10件、--statで変更ファイル表示、--allで全ブランチ） / 使い方: git lga [件数] [--stat] [--all]
+    lga = 51|ログ・履歴|履歴を件数制限してグラフ表示（既定10件、--stat/-statで変更ファイル表示、--all/-allで全ブランチ） / 使い方: git lga [件数] [--stat|-stat] [--all|-all]
     lgf = 55|ログ・履歴|現在のブランチからたどれるコミットをfzfで検索して詳細表示する / 使い方: git lgf
     lgh = 56|ログ・履歴|差分内容から正規表現で検索する / 使い方: git lgh <検索語>
     reflogf = 59|ログ・履歴|reflogから地点を選び現在のブランチを戻す（変更は未ステージで保持） / 使い方: git reflogf
