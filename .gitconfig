@@ -176,15 +176,19 @@
         git show --color=always \"${entry%% *}\"; \
     }; f"
 
-    # fzfでreflogを検索
+    # fzfでreflogの地点を選択して現在のブランチを戻す
     reflogf = "!f() { \
-        candidates=$(git reflog --format='%gd %h %gs (%cr)'); \
+        candidates=$(git reflog --format='%gd %h %gs (%cr)') || return $?; \
         [ -n \"$candidates\" ] || return 0; \
         entry=$(printf '%s\\n' \"$candidates\" | \
             fzf --prompt='reflog> ' \
                 --preview 'git show --stat --oneline --color=always {2}'); \
         [ -n \"$entry\" ] || return 0; \
-        ref=${entry%% *}; git show --color=always \"$ref\"; \
+        ref=${entry%% *}; \
+        target=$(git show -s --format='%h %s (%cr)' \"$ref\") || return $?; \
+        printf '現在のブランチを [%s] に戻します（変更は未ステージで保持）? [y/N] ' \"$target\"; \
+        read -r answer < /dev/tty || return 1; \
+        case \"$answer\" in y|Y) git reset --mixed \"$ref\" ;; *) echo 'Cancelled.' ;; esac; \
     }; f"
 
     # fzfでファイルを選択して履歴を表示
@@ -230,22 +234,6 @@
             *) echo 'キャンセルしました。' ;; \
         esac; \
     }; _bclean"
-
-    # fzfでリモートブランチを選択して追跡ブランチを作成・切り替え
-    rbf = "!f() { \
-        candidates=$(git for-each-ref --format='%(refname:short)' refs/remotes | \
-            grep -v '/HEAD$'); \
-        [ -n \"$candidates\" ] || return 0; \
-        remote=$(printf '%s\\n' \"$candidates\" | \
-            fzf --prompt='remote branch> ' --preview 'git log -5 --oneline --decorate --color=always {}'); \
-        [ -n \"$remote\" ] || return 0; \
-        local_branch=${remote#*/}; \
-        if git show-ref --verify --quiet \"refs/heads/$local_branch\"; then \
-            git switch -- \"$local_branch\"; \
-        else \
-            git switch --track -c \"$local_branch\" \"$remote\"; \
-        fi; \
-    }; f"
 
     # fzfでデフォルトブランチにマージ済みのブランチを選んで削除
     bcleanf = "!f() { \
@@ -302,7 +290,18 @@
     # --- 5. Worktree ---
     wt = worktree
     wtl = worktree list
-    wtr = worktree remove
+    wtr = "!f() { \
+        if [ $# -gt 0 ]; then git worktree remove \"$@\"; return $?; fi; \
+        candidates=$(git worktree list --porcelain | awk '/^worktree /{n++; if (n > 1) print substr($0,10)}') || return $?; \
+        [ -n \"$candidates\" ] || { echo 'No removable worktrees.'; return 0; }; \
+        path=$(printf '%s\\n' \"$candidates\" | \
+            fzf --prompt='remove worktree> ' \
+                --preview 'git -C {} status -sb && git -C {} log -3 --oneline --decorate --color=always') || return 0; \
+        [ -n \"$path\" ] || return 0; \
+        printf 'Remove worktree %s? [y/N] ' \"$path\"; \
+        read -r answer < /dev/tty || return 1; \
+        case \"$answer\" in y|Y) git worktree remove -- \"$path\" ;; *) echo 'Cancelled.' ;; esac; \
+    }; f"
 
     # 既存ブランチをworktreeに展開
     wta = !"sh -c ' \
@@ -402,7 +401,8 @@
         candidates=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10)}'); \
         [ -n \"$candidates\" ] || return 0; \
         path=$(printf '%s\\n' \"$candidates\" | \
-            fzf --prompt='worktree> '); \
+            fzf --prompt='worktree> ' \
+                --preview 'git -C {} status -sb && git -C {} log -3 --oneline --decorate --color=always'); \
         [ -n \"$path\" ] || return 0; \
         if command -v clip.exe >/dev/null 2>&1; then printf '%s' \"$path\" | clip.exe; \
         elif command -v clip >/dev/null 2>&1; then printf '%s' \"$path\" | clip; \
@@ -427,25 +427,13 @@
         git worktree add \"$path\" \"$branch\"; \
     }; f"
 
-    # fzfでworktreeを選択して削除（確認あり）
-    wtrf = "!f() { \
-        candidates=$(git worktree list --porcelain | awk '/^worktree /{print substr($0,10)}' | tail -n +2); \
-        [ -n \"$candidates\" ] || return 0; \
-        path=$(printf '%s\\n' \"$candidates\" | \
-            fzf --prompt='remove worktree> ' \
-                --preview 'git -C {} status -sb && git -C {} log -3 --oneline --decorate --color=always'); \
-        [ -n \"$path\" ] || return 0; \
-        printf 'Remove worktree %s? [y/N] ' \"$path\"; read -r answer < /dev/tty; \
-        case \"$answer\" in y|Y) git worktree remove -- \"$path\" ;; *) echo 'Cancelled.' ;; esac; \
-    }; f"
-
     # --- 6. add -p ---
     ap = add -p
 
     # --- 7. Stash ---
     sl = stash list
     sa = stash apply
-    sp = stash push -m
+    sm = stash push -m
 
     # fzfでstashを検索して適用（削除しない）
     saf = "!f() { \
@@ -570,15 +558,12 @@
         } && echo \"Copied: $full\"; \
     }; f"
 
-    lf = !"git ls-files -z | xargs -0 wc -l | sort -rn | head -n 20"
     cf = diff --name-only --diff-filter=U
 
     # コンフリクトファイルをエディタで開く
     cfe = !"git diff --name-only -z --diff-filter=U | xargs -0 -r code --wait"
 
     # --- 10. その他 ---
-    db = !"sh -c 'ref=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null) || { echo \"Error: origin/HEAD が未設定です。\" >&2; exit 1; }; git fetch origin --prune && git switch \"${ref#refs/remotes/origin/}\"'"
-
     rdb = !"sh -c 'ref=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null) || { echo \"Error: origin/HEAD が未設定です。\" >&2; exit 1; }; git fetch origin --prune && git rebase \"${ref#refs/remotes/}\" --autostash'"
 
 
@@ -621,7 +606,7 @@
     lga = 51|ログ・履歴|履歴を件数制限してグラフ表示（既定10件、--statで変更ファイル表示、--allで全ブランチ） / 使い方: git lga [件数] [--stat] [--all]
     lgf = 55|ログ・履歴|現在のブランチからたどれるコミットをfzfで検索して詳細表示する / 使い方: git lgf
     lgh = 56|ログ・履歴|差分内容から正規表現で検索する / 使い方: git lgh <検索語>
-    reflogf = 59|ログ・履歴|reflogを検索して選択地点を表示する / 使い方: git reflogf
+    reflogf = 59|ログ・履歴|reflogから地点を選び現在のブランチを戻す（変更は未ステージで保持） / 使い方: git reflogf
     filelogf = 60|ログ・履歴|ファイルを選択して履歴を表示する / 使い方: git filelogf
 
     # --- ブランチ整理 ---
@@ -630,7 +615,6 @@
     brm = 63|ブランチ整理|ブランチ名を変更する / 使い方: git brm <新しいブランチ名>
     bclean = 65|ブランチ整理|デフォルトブランチにマージ済みのブランチを確認後に削除する / 使い方: git bclean
     bcleanf = 66|ブランチ整理|マージ済みブランチを選択して削除する / 使い方: git bcleanf
-    rbf = 67|ブランチ整理|リモートブランチを選択して追跡ブランチを作成・切り替える / 使い方: git rbf
     brdf = 68|ブランチ整理|fzfでブランチを選択して削除する / 使い方: git brdf
     mergef = 69|ブランチ整理|fzfでブランチを選択してマージする / 使い方: git mergef
 
@@ -639,25 +623,22 @@
     wtl = 71|worktree|worktree一覧を表示する / 使い方: git wtl
     wta = 72|worktree|既存ブランチをworktreeとして展開する（引数なしで対話選択可） / 使い方: git wta [<branch> [<path>]]
     wtn = 73|worktree|新規ブランチをworktreeとして展開する（引数なしで対話入力可） / 使い方: git wtn [<branch> [--start-point <ref>] [--path <path>]]
-    wtp = 74|worktree|worktreeのパスを選択してクリップボードにコピーする / 使い方: git wtp
-    wtr = 75|worktree|worktreeを削除する / 使い方: git wtr <パス>
+    wtp = 74|worktree|fzfでworktreeを選びパスをクリップボードにコピーする / 使い方: git wtp
+    wtr = 75|worktree|fzfでworktreeを選んで確認後に削除する（パス指定も可） / 使い方: git wtr [<パス>]
     wtaf = 76|worktree|fzfで既存ブランチを選択してworktreeに展開する / 使い方: git wtaf
-    wtrf = 77|worktree|fzfでworktreeを選択して削除する / 使い方: git wtrf
 
     # --- stash ---
     sl = 90|stash|stash一覧を表示する / 使い方: git sl
     sa = 91|stash|stashを適用する / 使い方: git sa <stash>
-    sp = 92|stash|メッセージ付きでstashに退避する / 使い方: git sp "<メッセージ>"
+    sm = 92|stash|メッセージ付きでstashに退避する / 使い方: git sm "<メッセージ>"
     saf = 95|stash|fzfでstashを選択して適用する / 使い方: git saf
     sdf = 96|stash|fzfでstashを選択して削除する / 使い方: git sdf
 
     # --- 分析・調査 ---
     hh = 101|分析・調査|直近コミットのハッシュをクリップボードにコピーする / 使い方: git hh [件数]
-    lf = 102|分析・調査|行数の多い追跡ファイルを表示する / 使い方: git lf
     cf = 103|分析・調査|コンフリクトファイル名を表示する / 使い方: git cf
     cfe = 104|分析・調査|コンフリクトファイルをVS Codeで開く / 使い方: git cfe
     hhf = 106|分析・調査|fzfでコミットを選択してハッシュをコピーする / 使い方: git hhf
 
     # --- その他 ---
-    db = 110|その他|リモートのデフォルトブランチに切り替える / 使い方: git db
     rdb = 113|その他|originのデフォルトブランチを取得してrebaseする / 使い方: git rdb
