@@ -14,6 +14,12 @@
             split(parts[3], desc, \" / 使い方: \"); \
             printf \"%s\\t%s\\t%s\\t%s\\t%s\\n\", order, group, name, desc[1], desc[2] \
         }' | sort -t $'\\t' -k1,1n -k3,3) || return $?; \
+        if [ \"$#\" -eq 2 ] && [ \"$1\" = '--category-list' ]; then \
+            printf '%s\\n' \"$candidates\" | awk -F $'\\t' -v group=\"$2\" '$2 == group { \
+                printf \"%s  %s\\n    %s\\n\\n\", $3, $4, $5 \
+            }'; \
+            return $?; \
+        fi; \
         if [ \"$#\" -eq 1 ] && [ \"$1\" = '--all' ]; then \
             printf '%s\\n' \"$candidates\" | awk -F $'\\t' -v OFS=$'\\t' 'BEGIN { print \"コマンド\\t用途\\t使い方\" } { \
                 if ($2 != prev) { if (prev != \"\") print \"\"; print \"【\" $2 \"】\"; prev = $2 } \
@@ -22,16 +28,43 @@
             return $?; \
         fi; \
         command -v fzf >/dev/null 2>&1 || { echo 'Error: git haには fzf が必要です。' >&2; return 1; }; \
-        selected=$(printf '%s\\n' \"$candidates\" | \
-            fzf --no-sort --prompt='git help> ' --query=\"$*\" \
-                --delimiter=$'\\t' --tabstop=20 --with-nth='2,3,4' \
-                --header='コマンド名・分類・用途を検索 / Enterで選択' \
-                --preview 'printf \"用途: %s\\n\\n使い方: %s\\n\" {4} {5}' \
+        query=$*; search_candidates=$candidates; \
+        if [ -n \"$query\" ]; then \
+            search_candidates=$(printf '%s\\n' \"$candidates\" | \
+                fzf --filter=\"$query\" --no-sort --delimiter=$'\\t' --nth='2..5'); \
+            fzf_status=$?; \
+            case \"$fzf_status\" in 0) ;; 1) echo '該当するコマンドがありません。'; return 0 ;; *) return \"$fzf_status\" ;; esac; \
+        fi; \
+        categories=$(printf '%s\\n' \"$search_candidates\" | awk -F $'\\t' '!seen[$2]++ { print $2 }'); \
+        category=$(printf '%s\\n' \"$categories\" | \
+            fzf --no-sort --prompt='help category> ' \
+                --header='カテゴリを選択 / 右側にコマンド一覧 / Enterでコマンドへ' \
+                --preview 'git ha --category-list {}' \
+                --preview-window='right:55%:wrap' --with-shell='sh -c'); \
+        fzf_status=$?; \
+        case \"$fzf_status\" in 0) ;; 1|130) return 0 ;; *) return \"$fzf_status\" ;; esac; \
+        [ -n \"$category\" ] || return 0; \
+        category_candidates=$(printf '%s\\n' \"$candidates\" | \
+            awk -F $'\\t' -v group=\"$category\" '$2 == group'); \
+        selected=$(printf '%s\\n' \"$category_candidates\" | \
+            fzf --no-sort --prompt=\"help command ($category)> \" \
+                --delimiter=$'\\t' --tabstop=14 --with-nth='3,4' \
+                --header='コマンドを選択 / 右側に説明と使い方 / Enterでコピー' \
+                --preview 'printf \"分類: %s\\n用途: %s\\n\\n使い方: %s\\n\" {2} {4} {5}' \
                 --preview-window='right:55%:wrap' --with-shell='sh -c'); \
         fzf_status=$?; \
         case \"$fzf_status\" in 0) ;; 1|130) return 0 ;; *) return \"$fzf_status\" ;; esac; \
         [ -n \"$selected\" ] || return 0; \
-        printf '%s\\n' \"$selected\" | awk -F $'\\t' '{ printf \"git %s\\n用途: %s\\n使い方: %s\\n\", $3, $4, $5 }'; \
+        command_text=$(printf '%s\\n' \"$selected\" | awk -F $'\\t' '{ printf \"git %s\", $3 }') || return $?; \
+        printf '%s' \"$command_text\" | { \
+            if command -v clip.exe >/dev/null 2>&1; then clip.exe; \
+            elif command -v clip >/dev/null 2>&1; then clip; \
+            elif command -v pbcopy >/dev/null 2>&1; then pbcopy; \
+            elif command -v xclip >/dev/null 2>&1; then xclip -sel clip; \
+            else echo 'Error: clipboard command not found.' >&2; exit 1; fi; \
+        } || return $?; \
+        printf '%s\\n' \"$selected\" | awk -F $'\\t' '{ printf \"git %s\\n分類: %s\\n用途: %s\\n使い方: %s\\n\", $3, $2, $4, $5 }'; \
+        printf 'Copied to clipboard: %s\\n' \"$command_text\"; \
     }; f"
 
     # --- 1. switch / restore ---
@@ -626,7 +659,7 @@
 
 
 [aliasdoc]
-    ha = 00|ヘルプ|fzfでコマンドを検索（--allで一覧表示） / 使い方: git ha [検索語|--all]
+    ha = 00|ヘルプ|fzfでカテゴリとコマンドを選択してコピー（--allで一覧表示） / 使い方: git ha [検索語|--all]
 
     # --- 切り替え・復元 ---
     sw = 10|切り替え・復元|ブランチを切り替える / 使い方: git sw <ブランチ名>
