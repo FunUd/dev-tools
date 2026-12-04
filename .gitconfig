@@ -20,7 +20,6 @@
     sw = switch
     swc = switch -c
     back = switch -
-    rs = restore
     unstage = restore --staged
 
     # fzfでローカルブランチを検索して切り替える
@@ -103,6 +102,7 @@
         [ -n \"$files\" ] || return 0; \
         printf '%s\\n' \"$files\" | cut -f2 | while IFS= read -r file; do git restore --staged -- \"$file\" || echo \"failed: $file\" >&2; done; \
     }; f"
+    usf = !git unstagef
 
     # fzfでコミットを選んでrevert（確認あり）
     revertf = "!f() { \
@@ -142,10 +142,27 @@
 
     # --- 3. ログ表示 ---
     lg = log --graph --oneline --decorate
-    lga = log --graph --all --pretty=format:'%C(yellow)%h%Creset -%C(auto)%d%Creset %s %C(green)(%cr) %C(bold blue)<%an>%Creset' --abbrev-commit --date=relative
-    lgn = lga -n 10
-    last = log -1 --stat --decorate --oneline
-    lgs = log --graph --stat --name-status --pretty=format:'%C(yellow)commit %h%Creset%C(auto)%d%Creset%nAuthor: %an <%ae>%nDate:   %cd%n%n    %s%n'
+    lga = !"f() { \
+        count=10; show_stat=0; show_all=0; \
+        while [ $# -gt 0 ]; do \
+            case \"$1\" in \
+                --stat|-s) show_stat=1 ;; \
+                --all|-a) show_all=1 ;; \
+                *[!0-9]*|'') echo \"使い方: git lga [件数] [--stat] [--all]\" >&2; return 2 ;; \
+                *) count=$1 ;; \
+            esac; \
+            shift; \
+        done; \
+        format='%C(yellow)%h%Creset -%C(auto)%d%Creset %s %C(green)(%cr) %C(bold blue)<%an>%Creset'; \
+        scope=; \
+        if [ \"$show_all\" -eq 1 ]; then scope=--all; fi; \
+        if [ \"$show_stat\" -eq 1 ]; then \
+            format='%C(yellow)commit %h%Creset%C(auto)%d%Creset%nAuthor: %an <%ae>%nDate:   %cd%n%n    %s%n'; \
+            git log --graph $scope --stat --name-status --pretty=format:\"$format\" --date=relative -n \"$count\"; \
+        else \
+            git log --graph $scope --pretty=format:\"$format\" --abbrev-commit --date=relative -n \"$count\"; \
+        fi; \
+    }; f"
     lgh = !"sh -c 'if [ -z \"$1\" ]; then echo \"使い方: git lgh <検索語>\" >&2; exit 2; fi; git log --graph --all --pretty=format:\"%C(yellow)%h%Creset -%C(auto)%d%Creset %s %C(green)(%cr) %C(bold blue)<%an>%Creset\" -G\"$@\"' -"
 
     # 現在のブランチからたどれるコミットをfzfで検索して詳細表示
@@ -424,10 +441,6 @@
 
     # --- 6. add -p ---
     ap = add -p
-    ad = "!f() { git --no-pager diff; git add -p; }; f"
-    aps = "!f() { git add -p && git status --short; }; f"
-    apc = "!f() { git add -p && git commit \"$@\"; }; f"
-    apcm = "!f() { if [ $# -eq 0 ]; then echo '使い方: git apcm \"<メッセージ>\"' >&2; return 2; fi; git add -p && git commit -m \"$1\"; }; f"
 
     # --- 7. Stash ---
     sl = stash list
@@ -460,20 +473,9 @@
     d = diff
     dc = diff --cached
     uncommit = !"sh -c 'if ! git rev-parse --verify --quiet HEAD^ >/dev/null; then echo \"Error: 取り消せるコミットがありません。(rootコミット)\" >&2; exit 1; fi; git reset --soft HEAD^' -"
-    dw = diff -w --ignore-all-space
-    dwo = diff --word-diff
-
-    # fzfで基点を選択してautosquashリベース
-    riaf = "!f() { \
-        candidates=$(git log --color=never --format='%h %s'); \
-        [ -n \"$candidates\" ] || return 0; \
-        entry=$(printf '%s\\n' \"$candidates\" | \
-            fzf --prompt='rebase base> ' \
-                --preview 'git show --stat --oneline --color=always {1}'); \
-        [ -n \"$entry\" ] || return 0; \
-        GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash \"${entry%% *}\"; \
-    }; f"
-
+    uncommit-unstage = !"sh -c 'if ! git rev-parse --verify --quiet HEAD^ >/dev/null; then echo \"Error: 取り消せるコミットがありません。(rootコミット)\" >&2; exit 1; fi; git reset --mixed HEAD^' -"
+    uc = !git uncommit
+    ucs = !git uncommit-unstage
     # fzfで未ステージ差分を表示
     # 一覧は「ファイル名 (ディレクトリ)」+ TAB + 実パス に加工（選択値は2列目）
     dfu = "!f() { \
@@ -574,8 +576,6 @@
     # コンフリクトファイルをエディタで開く
     cfe = !"git diff --name-only -z --diff-filter=U | xargs -0 -r code --wait"
 
-    hotfiles = !"git log --name-only --since='1 month ago' --pretty=format: | grep -v '^$' | sort | uniq -c | sort -nr | head -n 20"
-
     # --- 10. その他 ---
     db = !"sh -c 'ref=$(git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null) || { echo \"Error: origin/HEAD が未設定です。\" >&2; exit 1; }; git fetch origin --prune && git switch \"${ref#refs/remotes/origin/}\"'"
 
@@ -589,7 +589,6 @@
     sw = 10|切り替え・復元|ブランチを切り替える / 使い方: git sw <ブランチ名>
     swc = 11|切り替え・復元|新規ブランチを作成して切り替える / 使い方: git swc <新ブランチ名>
     back = 12|切り替え・復元|直前にいたブランチに戻る / 使い方: git back
-    rs = 13|切り替え・復元|作業ツリーの変更を破棄する / 使い方: git rs <ファイル名>
     unstage = 14|切り替え・復元|ステージングを取り消す / 使い方: git unstage <ファイル名>
     swf = 16|切り替え・復元|fzfでブランチを検索して切り替える / 使い方: git swf
     cleanf = 17|切り替え・復元|fzfで未追跡ファイルを選択して削除する / 使い方: git cleanf
@@ -601,12 +600,8 @@
     cma = 23|コミット・変更|直近コミットを修正する / 使い方: git cma
     ca = 24|コミット・変更|直近コミットに変更を統合する / 使い方: git ca
     ap = 27|コミット・変更|差分を選択してステージングする / 使い方: git ap
-    ad = 28|コミット・変更|差分を表示してadd -pを開始する / 使い方: git ad
-    aps = 29|コミット・変更|add -p後にステータスを表示する / 使い方: git aps
-    apc = 30|コミット・変更|add -p後にコミットする / 使い方: git apc
-    apcm = 31|コミット・変更|add -p後にメッセージ付きでコミットする / 使い方: git apcm "<メッセージ>"
     af = 34|コミット・変更|fzfで変更ファイルを選び差分確認後にステージングする / 使い方: git af
-    unstagef = 35|コミット・変更|fzfでステージ済みファイルを選択して解除する / 使い方: git unstagef
+    usf = 35|コミット・変更|fzfでステージ済みファイルを選択して解除する（旧: git unstagef） / 使い方: git usf
     revertf = 36|コミット・変更|fzfでコミットを選択してrevertする / 使い方: git revertf
     fixupf = 37|コミット・変更|fzfでコミットを選択してfixupコミットを作成する / 使い方: git fixupf
     cherryf = 38|コミット・変更|fzfで複数コミットを選択してcherry-pickする / 使い方: git cherryf
@@ -614,10 +609,8 @@
     # --- 差分・修正 ---
     d = 40|差分・修正|差分を表示する / 使い方: git d
     dc = 41|差分・修正|ステージ済み差分を表示する / 使い方: git dc
-    dw = 42|差分・修正|空白差分を無視する / 使い方: git dw
-    dwo = 43|差分・修正|単語単位で差分を表示する / 使い方: git dwo
-    uncommit = 44|差分・修正|直近コミットを取り消して変更を保持する / 使い方: git uncommit
-    riaf = 45|差分・修正|fzfで基点を選択してautosquashリベースする / 使い方: git riaf
+    uc = 44|差分・修正|直近コミットを取り消して変更をステージ状態で保持する（旧: git uncommit） / 使い方: git uc
+    ucs = 44|差分・修正|直近コミットを取り消し変更を未ステージ状態にする（旧: git uncommit-unstage） / 使い方: git ucs
     dfu = 46|差分・修正|fzfで未ステージ差分を選択して表示する / 使い方: git dfu
     dfs = 47|差分・修正|fzfでステージ済み差分を選択して表示する / 使い方: git dfs
     rangef = 48|差分・修正|2コミット間の変更ファイルを選択して表示する / 使い方: git rangef
@@ -625,10 +618,7 @@
 
     # --- ログ・履歴 ---
     lg = 50|ログ・履歴|履歴を簡易グラフ表示する / 使い方: git lg
-    lga = 51|ログ・履歴|全履歴をグラフ表示する / 使い方: git lga
-    lgn = 52|ログ・履歴|直近10件の履歴を表示する / 使い方: git lgn
-    last = 53|ログ・履歴|直近コミットの要約と統計を表示する / 使い方: git last
-    lgs = 54|ログ・履歴|ファイル変更統計付きでログを表示する / 使い方: git lgs
+    lga = 51|ログ・履歴|履歴を件数制限してグラフ表示（既定10件、--statで変更ファイル表示、--allで全ブランチ） / 使い方: git lga [件数] [--stat] [--all]
     lgf = 55|ログ・履歴|現在のブランチからたどれるコミットをfzfで検索して詳細表示する / 使い方: git lgf
     lgh = 56|ログ・履歴|差分内容から正規表現で検索する / 使い方: git lgh <検索語>
     reflogf = 59|ログ・履歴|reflogを検索して選択地点を表示する / 使い方: git reflogf
@@ -666,7 +656,6 @@
     lf = 102|分析・調査|行数の多い追跡ファイルを表示する / 使い方: git lf
     cf = 103|分析・調査|コンフリクトファイル名を表示する / 使い方: git cf
     cfe = 104|分析・調査|コンフリクトファイルをVS Codeで開く / 使い方: git cfe
-    hotfiles = 105|分析・調査|直近1か月で変更頻度の高いファイルを表示する / 使い方: git hotfiles
     hhf = 106|分析・調査|fzfでコミットを選択してハッシュをコピーする / 使い方: git hhf
 
     # --- その他 ---
