@@ -24,7 +24,7 @@
         command -v fzf >/dev/null 2>&1 || { echo 'Error: git haには fzf が必要です。' >&2; return 1; }; \
         selected=$(printf '%s\\n' \"$candidates\" | \
             fzf --no-sort --prompt='git help> ' --query=\"$*\" \
-                --delimiter=$'\\t' --with-nth='2,3,4' \
+                --delimiter=$'\\t' --tabstop=20 --with-nth='2,3,4' \
                 --header='コマンド名・分類・用途を検索 / Enterで選択' \
                 --preview 'printf \"用途: %s\\n\\n使い方: %s\\n\" {4} {5}' \
                 --preview-window='right:55%:wrap' --with-shell='sh -c'); \
