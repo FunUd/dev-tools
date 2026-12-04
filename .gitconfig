@@ -73,6 +73,35 @@
     back = switch -
     unstage = restore --staged
 
+    # fzfで未ステージの追跡ファイルを選択して復元（確認あり）
+    # 一覧は「ファイル名 (ディレクトリ)」+ TAB + 実パス に加工（選択値は2列目）
+    restoref = "!f() { \
+        unmerged=$(git diff --name-only --diff-filter=U) || return $?; \
+        if [ -n \"$unmerged\" ]; then echo 'Error: 競合を解決してから実行してください。' >&2; return 1; fi; \
+        changed=$(git diff --name-only) || return $?; \
+        [ -n \"$changed\" ] || { echo 'No unstaged tracked changes.'; return 0; }; \
+        candidates=$(printf '%s\\n' \"$changed\" | \
+            awk '{ s=$0; n=s; sub(/.*\\//, \"\", n); d=s; if (sub(/\\/[^\\/]*$/, \"\", d) == 0) d=\".\"; printf \"%s  (%s)\\t%s\\n\", n, d, s }'); \
+        command -v fzf >/dev/null 2>&1 || { echo 'Error: restorefには fzf が必要です。' >&2; return 1; }; \
+        files=$(printf '%s\\n' \"$candidates\" | \
+            fzf --multi --prompt='restore files> ' \
+                --scheme=path --delimiter='\\t' --with-nth=1 \
+                --preview 'git diff --color=always -- {2}' \
+                --preview-window='right:55%:wrap' --with-shell='sh -c'); \
+        fzf_status=$?; \
+        case \"$fzf_status\" in 0) ;; 1|130) return 0 ;; *) return \"$fzf_status\" ;; esac; \
+        [ -n \"$files\" ] || return 0; \
+        printf '未ステージの変更を破棄するファイル:\\n'; \
+        printf '%s\\n' \"$files\" | cut -f1; \
+        printf 'Discard selected unstaged changes? [y/N] '; \
+        read -r answer < /dev/tty || return 1; \
+        case \"$answer\" in \
+            y|Y) printf '%s\\n' \"$files\" | cut -f2 | while IFS= read -r file; do git restore --worktree -- \"$file\" || exit 1; done || return $?; \
+                 git status --short ;; \
+            *) echo 'Cancelled.' ;; \
+        esac; \
+    }; f"
+
     # fzfでローカルブランチを検索して切り替える
     swf = "!f() { \
         candidates=$(git branch --format='%(refname:short)'); \
@@ -197,8 +226,8 @@
         count=10; show_stat=0; show_all=0; \
         while [ $# -gt 0 ]; do \
             case \"$1\" in \
-                --stat|-s) show_stat=1 ;; \
-                --all|-a) show_all=1 ;; \
+                --stat|-stat|-s) show_stat=1 ;; \
+                --all|-all|-a) show_all=1 ;; \
                 *[!0-9]*|'') echo \"使い方: git lga [件数] [--stat] [--all]\" >&2; return 2 ;; \
                 *) count=$1 ;; \
             esac; \
@@ -666,6 +695,7 @@
     swc = 11|切り替え・復元|新規ブランチを作成して切り替える / 使い方: git swc <新ブランチ名>
     back = 12|切り替え・復元|直前にいたブランチに戻る / 使い方: git back
     unstage = 14|切り替え・復元|ステージングを取り消す / 使い方: git unstage <ファイル名>
+    restoref = 15|切り替え・復元|fzfで未ステージの追跡ファイルを差分確認後に復元する（変更を破棄） / 使い方: git restoref
     swf = 16|切り替え・復元|fzfでブランチを検索して切り替える / 使い方: git swf
     cleanf = 17|切り替え・復元|fzfで未追跡ファイルを選択して削除する / 使い方: git cleanf
 

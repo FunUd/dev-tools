@@ -46,8 +46,8 @@ function gwt {
         }
         $entries = @($entries | Where-Object { -not $_.Bare })
 
-        if ($entries.Count -le 1) {
-            Write-Host 'このリポジトリには worktree が1つだけです。'
+        if ($entries.Count -eq 0) {
+            Write-Warning '選択できる worktree がありません。'
             return
         }
 
@@ -58,7 +58,7 @@ function gwt {
             "$mark $(Split-Path -Leaf $e.Path)  [$($e.Branch)]`t$($e.Path)"
         }
 
-        # fzf: Enter または Ctrl+E で選択を返す
+        # fzf: Enter で worktree を選択
         # --height は指定しない（Windows の LightRenderer は日本語 IME 入力を壊すため）。
         $result = @(
             $items | fzf --no-sort `
@@ -68,34 +68,59 @@ function gwt {
                 --border `
                 --scheme=path `
                 --prompt='worktree> ' `
+                --header='Enter: 移動先を選択  |  Esc: 中止' `
+                --with-shell 'sh -c' `
+                --preview='git -C {2} -c color.status=always status -sb 2>/dev/null; git -C {2} log -5 --oneline --decorate --color=always 2>/dev/null'
+        )
+
+        if ($result.Count -eq 0) {
+            return
+        }
+
+        $worktreePath = ($result[-1] -split "`t")[-1]
+
+        # root 自体と、その直下にあるディレクトリを移動先候補にする
+        $destinationItems = [System.Collections.Generic.List[string]]::new()
+        $destinationItems.Add("[root]`t$worktreePath")
+        foreach ($directory in @(Get-ChildItem -LiteralPath $worktreePath -Directory | Sort-Object Name)) {
+            $destinationItems.Add("$($directory.Name)/`t$($directory.FullName)")
+        }
+
+        $destinations = @(
+            $destinationItems | fzf --no-sort `
+                --delimiter='\t' `
+                --with-nth=1 `
+                --layout=reverse `
+                --border `
+                --scheme=path `
+                --prompt='directory> ' `
                 --header='Enter: 移動  |  Ctrl+E: VS Code で開く  |  Esc: 中止' `
                 --expect=ctrl-e `
                 --with-shell 'sh -c' `
                 --preview='git -C {2} -c color.status=always status -sb 2>/dev/null; git -C {2} log -5 --oneline --decorate --color=always 2>/dev/null'
         )
+
+        if ($destinations.Count -eq 0) {
+            return
+        }
+
+        $open = $destinations.Count -ge 2 -and $destinations[0] -eq 'ctrl-e'
+        $path = ($destinations[-1] -split "`t")[-1]
+
+        if ($open) {
+            if (Get-Command code -ErrorAction SilentlyContinue) {
+                code -n -- "$path"
+            }
+            else {
+                Write-Warning "VS Code (code) が見つかりません: $path"
+            }
+            return
+        }
+
+        Set-Location -LiteralPath $path
     }
     finally {
         [Console]::OutputEncoding = $oldConsoleEncoding
         $OutputEncoding = $oldOutputEncoding
     }
-
-    if ($result.Count -eq 0) {
-        return
-    }
-
-    # Ctrl+E の場合は先頭にキー名が返る
-    $open = $result.Count -ge 2 -and $result[0] -eq 'ctrl-e'
-    $path = ($result[-1] -split "`t")[-1]
-
-    if ($open) {
-        if (Get-Command code -ErrorAction SilentlyContinue) {
-            code -n -- "$path"
-        }
-        else {
-            Write-Warning "VS Code (code) が見つかりません: $path"
-        }
-        return
-    }
-
-    Set-Location -LiteralPath $path
 }
