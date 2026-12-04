@@ -84,7 +84,8 @@
         files=$(printf '%s\\n' \"$candidates\" | \
             fzf --multi --prompt='stage files> ' \
                 --scheme=path --delimiter='\\t' --with-nth=1 \
-                --preview 'git diff --color=always HEAD -- {2} || git diff --color=always --no-index -- /dev/null {2}'); \
+                --with-shell='sh -c' \
+                --preview 'git diff --color=always HEAD -- {2}; if ! git ls-files --error-unmatch -- {2} >/dev/null 2>&1; then git diff --color=always --no-index -- /dev/null {2}; fi'); \
         [ -n \"$files\" ] || return 0; \
         printf '%s\\n' \"$files\" | cut -f2 | while IFS= read -r file; do git add -- \"$file\" || echo \"failed: $file\" >&2; done; \
     }; f"
@@ -288,17 +289,29 @@
 
     # 既存ブランチをworktreeに展開
     wta = !"sh -c ' \
-        if [ -z \"$1\" ]; then echo \"使い方: git wta <branch> [<path>]\" >&2; exit 2; fi; \
         branch=$1; custom_path=$2; \
+        if [ -z \"$branch\" ]; then \
+            command -v fzf >/dev/null 2>&1 || { echo \"Error: 対話モードには fzf が必要です。\" >&2; exit 1; }; \
+            candidates=$(git branch --format=\"%(refname:short)\"); \
+            [ -n \"$candidates\" ] || { echo \"Error: 選択できるローカルブランチがありません。\" >&2; exit 1; }; \
+            branch=$(printf \"%s\\n\" \"$candidates\" | fzf --prompt=\"worktree branch> \" \
+                --preview \"git log -5 --oneline --decorate --color=always {}\") || exit 0; \
+            [ -n \"$branch\" ] || exit 0; \
+        fi; \
         if ! git show-ref --verify --quiet \"refs/heads/$branch\"; then \
             echo \"Error: ローカルブランチ [$branch] が見つかりません。\" >&2; exit 1; \
         fi; \
+        repo_root=$(git rev-parse --show-toplevel) || exit 1; \
+        repo_name=$(basename \"$repo_root\"); \
         if [ -n \"$custom_path\" ]; then path=$custom_path; \
         else \
-            repo_root=$(git rev-parse --show-toplevel) || exit 1; \
-            repo_name=$(basename \"$repo_root\"); \
             safe_name=$(printf \"%s-%s\" \"$repo_name\" \"$branch\" | sed \"s#[^A-Za-z0-9._-]#-#g\"); \
             path=\"$repo_root/../$safe_name\"; \
+            if [ -z \"$1\" ]; then \
+                printf \"作成先パス [%s] (変更する場合は入力): \" \"$path\"; \
+                IFS= read -r entered_path < /dev/tty || exit 1; \
+                [ -z \"$entered_path\" ] || path=$entered_path; \
+            fi; \
         fi; \
         if [ -e \"$path\" ]; then echo \"Error: パス [$path] は既に存在します。\" >&2; exit 1; fi; \
         echo \"既存ブランチ [$branch] を [$path] に展開します...\"; \
@@ -308,24 +321,38 @@
     # 形式: git wtn <branch> [<start-point>] [<path>]
     # 新形式: git wtn <branch> [--start-point <ref>] [--path <path>]
     wtn = !"sh -c ' \
-        if [ -z \"$1\" ]; then \
-            echo \"使い方: git wtn <branch> [--start-point <ref>] [--path <path>]\" >&2; \
-            echo \"旧形式: git wtn <branch> [<start-point>] [<path>]\" >&2; exit 2; \
+        branch=; start=; custom_path=; interactive=0; \
+        if [ $# -eq 0 ]; then interactive=1; \
+        else \
+            branch=$1; shift; \
+            while [ $# -gt 0 ]; do \
+                case \"$1\" in \
+                    --start-point) [ $# -ge 2 ] || { echo \"--start-point に値が必要です。\" >&2; exit 2; }; start=$2; shift 2 ;; \
+                    --path) [ $# -ge 2 ] || { echo \"--path に値が必要です。\" >&2; exit 2; }; custom_path=$2; shift 2 ;; \
+                    --help|-h) echo \"使い方: git wtn <branch> [--start-point <ref>] [--path <path>]\"; exit 0 ;; \
+                    -*) echo \"不明なオプション: $1\" >&2; exit 2 ;; \
+                    *) \
+                        if [ -z \"$start\" ]; then start=$1; \
+                        elif [ -z \"$custom_path\" ]; then custom_path=$1; \
+                        else echo \"引数が多すぎます。\" >&2; exit 2; fi; \
+                        shift ;; \
+                esac; \
+            done; \
         fi; \
-        branch=$1; shift; start=; custom_path=; \
-        while [ $# -gt 0 ]; do \
-            case \"$1\" in \
-                --start-point) [ $# -ge 2 ] || { echo \"--start-point に値が必要です。\" >&2; exit 2; }; start=$2; shift 2 ;; \
-                --path) [ $# -ge 2 ] || { echo \"--path に値が必要です。\" >&2; exit 2; }; custom_path=$2; shift 2 ;; \
-                --help|-h) echo \"使い方: git wtn <branch> [--start-point <ref>] [--path <path>]\"; exit 0 ;; \
-                -*) echo \"不明なオプション: $1\" >&2; exit 2 ;; \
-                *) \
-                    if [ -z \"$start\" ]; then start=$1; \
-                    elif [ -z \"$custom_path\" ]; then custom_path=$1; \
-                    else echo \"引数が多すぎます。\" >&2; exit 2; fi; \
-                    shift ;; \
-            esac; \
-        done; \
+        if [ \"$interactive\" -eq 1 ]; then \
+            command -v fzf >/dev/null 2>&1 || { echo \"Error: 対話モードには fzf が必要です。\" >&2; exit 1; }; \
+            printf \"作成するブランチ名: \"; \
+            IFS= read -r branch < /dev/tty || exit 1; \
+            [ -n \"$branch\" ] || { echo \"Error: ブランチ名を入力してください。\" >&2; exit 2; }; \
+            candidates=$(git for-each-ref --format=\"%(refname:short)\" refs/heads refs/remotes | grep -v \"/HEAD$\"); \
+            [ -n \"$candidates\" ] || { echo \"Error: 選択できる元ブランチがありません。\" >&2; exit 1; }; \
+            start=$(printf \"%s\\n\" \"$candidates\" | fzf --prompt=\"start point> \" \
+                --preview \"git log -5 --oneline --decorate --color=always {}\") || exit 0; \
+            [ -n \"$start\" ] || exit 0; \
+        fi; \
+        if ! git check-ref-format --branch \"$branch\" >/dev/null 2>&1; then \
+            echo \"Error: ブランチ名 [$branch] が不正です。\" >&2; exit 2; \
+        fi; \
         if git show-ref --verify --quiet \"refs/heads/$branch\"; then \
             echo \"Error: ブランチ [$branch] は既に存在します。\" >&2; exit 1; \
         fi; \
@@ -338,6 +365,11 @@
             repo_name=$(basename \"$repo_root\"); \
             safe_name=$(printf \"%s-%s\" \"$repo_name\" \"$branch\" | sed \"s#[^A-Za-z0-9._-]#-#g\"); \
             path=\"$repo_root/../$safe_name\"; \
+            if [ \"$interactive\" -eq 1 ]; then \
+                printf \"作成先パス [%s] (変更する場合は入力): \" \"$path\"; \
+                IFS= read -r entered_path < /dev/tty || exit 1; \
+                [ -z \"$entered_path\" ] || path=$entered_path; \
+            fi; \
         fi; \
         if [ -e \"$path\" ]; then echo \"Error: パス [$path] は既に存在します。\" >&2; exit 1; fi; \
         if [ -n \"$start\" ]; then \
@@ -573,7 +605,7 @@
     aps = 29|コミット・変更|add -p後にステータスを表示する / 使い方: git aps
     apc = 30|コミット・変更|add -p後にコミットする / 使い方: git apc
     apcm = 31|コミット・変更|add -p後にメッセージ付きでコミットする / 使い方: git apcm "<メッセージ>"
-    af = 34|コミット・変更|fzfで変更ファイルを選択してステージングする / 使い方: git af
+    af = 34|コミット・変更|fzfで変更ファイルを選び差分確認後にステージングする / 使い方: git af
     unstagef = 35|コミット・変更|fzfでステージ済みファイルを選択して解除する / 使い方: git unstagef
     revertf = 36|コミット・変更|fzfでコミットを選択してrevertする / 使い方: git revertf
     fixupf = 37|コミット・変更|fzfでコミットを選択してfixupコミットを作成する / 使い方: git fixupf
@@ -615,8 +647,8 @@
     # --- worktree ---
     wt = 70|worktree|worktreeサブコマンドを実行する / 使い方: git wt <サブコマンド>
     wtl = 71|worktree|worktree一覧を表示する / 使い方: git wtl
-    wta = 72|worktree|既存ブランチをworktreeとして展開する / 使い方: git wta <branch> [<path>]
-    wtn = 73|worktree|新規ブランチをworktreeとして展開する / 使い方: git wtn <branch> [--start-point <ref>] [--path <path>]
+    wta = 72|worktree|既存ブランチをworktreeとして展開する（引数なしで対話選択可） / 使い方: git wta [<branch> [<path>]]
+    wtn = 73|worktree|新規ブランチをworktreeとして展開する（引数なしで対話入力可） / 使い方: git wtn [<branch> [--start-point <ref>] [--path <path>]]
     wtp = 74|worktree|worktreeのパスを選択してクリップボードにコピーする / 使い方: git wtp
     wtr = 75|worktree|worktreeを削除する / 使い方: git wtr <パス>
     wtaf = 76|worktree|fzfで既存ブランチを選択してworktreeに展開する / 使い方: git wtaf
