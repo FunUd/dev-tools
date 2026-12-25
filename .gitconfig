@@ -288,6 +288,7 @@
 
     # fzfでreflogの地点を選択して現在のブランチを戻す
     reflogf = "!f() { \
+        git history-guard HEAD || return $?; \
         candidates=$(git reflog --format='%gd %h %gs (%cr)') || return $?; \
         [ -n \"$candidates\" ] || return 0; \
         entry=$(printf '%s\\n' \"$candidates\" | \
@@ -295,10 +296,12 @@
                 --preview 'git show --stat --oneline --color=always {2}'); \
         [ -n \"$entry\" ] || return 0; \
         ref=${entry%% *}; \
-        target=$(git show -s --format='%h %s (%cr)' \"$ref\") || return $?; \
-        printf '現在のブランチを [%s] に戻します（変更は未ステージで保持）? [y/N] ' \"$target\"; \
+        target_commit=$(git rev-parse --verify \"${ref}^{commit}\") || return $?; \
+        git history-guard \"$target_commit\" || return $?; \
+        target=$(git show -s --format='%h %s (%cr)' \"$target_commit\") || return $?; \
+        printf '現在のブランチを [%s] に戻します（履歴を書き換え、変更は未ステージで残ります）。push済みでないことを確認してください。続行しますか? [y/N] ' \"$target\"; \
         read -r answer < /dev/tty || return 1; \
-        case \"$answer\" in y|Y) git reset --mixed \"$ref\" ;; *) echo 'Cancelled.' ;; esac; \
+        case \"$answer\" in y|Y) git reset --mixed \"$target_commit\" ;; *) echo 'Cancelled.' ;; esac; \
     }; f"
 
     # fzfでファイルを選択して履歴を表示
@@ -570,8 +573,47 @@
     # --- 8. 差分・履歴操作 ---
     d = diff
     dc = diff --cached
-    uncommit = !"sh -c 'if ! git rev-parse --verify --quiet HEAD^ >/dev/null; then echo \"Error: 取り消せるコミットがありません。(rootコミット)\" >&2; exit 1; fi; git reset --soft HEAD^' -"
-    uncommit-unstage = !"sh -c 'if ! git rev-parse --verify --quiet HEAD^ >/dev/null; then echo \"Error: 取り消せるコミットがありません。(rootコミット)\" >&2; exit 1; fi; git reset --mixed HEAD^' -"
+    history-guard = "!f() { \
+        [ \"$#\" -eq 1 ] || { echo 'Error: history-guardには比較先commitを1つ指定してください。' >&2; return 2; }; \
+        target=$(git rev-parse --verify --quiet \"${1}^{commit}\") || { echo 'Error: 比較先commitが見つかりません。' >&2; return 1; }; \
+        git symbolic-ref --quiet --short HEAD >/dev/null || { echo 'Error: detached HEADでは実行できません。' >&2; return 1; }; \
+        rebase_merge=$(git rev-parse --git-path rebase-merge) || return $?; \
+        rebase_apply=$(git rev-parse --git-path rebase-apply) || return $?; \
+        if [ -d \"$rebase_merge\" ] || [ -d \"$rebase_apply\" ] || \
+            git rev-parse --verify --quiet MERGE_HEAD >/dev/null || \
+            git rev-parse --verify --quiet CHERRY_PICK_HEAD >/dev/null || \
+            git rev-parse --verify --quiet REVERT_HEAD >/dev/null; then \
+            echo 'Error: 進行中のrebase、merge、cherry-pick、revertを先に完了または中止してください。' >&2; return 1; \
+        fi; \
+        unmerged=$(git diff --name-only --diff-filter=U) || return $?; \
+        if [ -n \"$unmerged\" ]; then echo 'Error: 未解決の競合を先に解決してください。' >&2; return 1; fi; \
+        changes=$(git status --porcelain) || return $?; \
+        if [ -n \"$changes\" ]; then \
+            echo 'Error: 作業ツリーに変更があります。先にコミットまたはstashしてください。' >&2; \
+            git status --short; \
+            return 1; \
+        fi; \
+        commits=$(git rev-list \"$target..HEAD\") || return $?; \
+        for commit in $commits; do \
+            shared_refs=$(git for-each-ref --contains=\"$commit\" --format='%(refname:short)' refs/remotes) || return $?; \
+            if [ -n \"$shared_refs\" ]; then \
+                printf 'Error: 履歴を書き換えるcommit [%s] がリモート追跡ブランチに含まれます:\\n%s\\n' \"$commit\" \"$shared_refs\" >&2; return 1; \
+            fi; \
+        done; \
+    }; f"
+    uncommit-reset = "!f() { \
+        [ \"$#\" -eq 1 ] || { echo '使い方: git uncommit-reset --soft|--mixed' >&2; return 2; }; \
+        mode=$1; \
+        case \"$mode\" in --soft) state='ステージ済み' ;; --mixed) state='未ステージ' ;; *) echo '使い方: git uncommit-reset --soft|--mixed' >&2; return 2 ;; esac; \
+        target=$(git rev-parse --verify --quiet HEAD^) || { echo 'Error: 取り消せるコミットがありません。(rootコミット)' >&2; return 1; }; \
+        git history-guard \"$target\" || return $?; \
+        commit=$(git log -1 --format='%h %s' HEAD) || return $?; \
+        printf '直近コミット [%s] を取り消し、変更を%s状態で残します（履歴を書き換えます）。push済みでないことを確認してください。続行しますか? [y/N] ' \"$commit\" \"$state\"; \
+        read -r answer < /dev/tty || return 1; \
+        case \"$answer\" in y|Y) git reset \"$mode\" \"$target\" ;; *) echo 'Cancelled.' ;; esac; \
+    }; f"
+    uncommit = !git uncommit-reset --soft
+    uncommit-unstage = !git uncommit-reset --mixed
     uc = !git uncommit
     ucs = !git uncommit-unstage
     # fzfで未ステージ差分を表示
@@ -675,22 +717,8 @@
 
     # --- 10. その他 ---
     rdb = "!f() { \
-        rebase_merge=$(git rev-parse --git-path rebase-merge) || return $?; \
-        rebase_apply=$(git rev-parse --git-path rebase-apply) || return $?; \
-        if [ -d \"$rebase_merge\" ] || [ -d \"$rebase_apply\" ] || \
-            git rev-parse --verify --quiet MERGE_HEAD >/dev/null || \
-            git rev-parse --verify --quiet CHERRY_PICK_HEAD >/dev/null; then \
-            echo 'Error: 進行中のrebase、merge、cherry-pickを先に完了または中止してください。' >&2; return 1; \
-        fi; \
         current_branch=$(git symbolic-ref --quiet --short HEAD) || { echo 'Error: detached HEADでは実行できません。' >&2; return 1; }; \
-        unmerged=$(git diff --name-only --diff-filter=U) || return $?; \
-        if [ -n \"$unmerged\" ]; then echo 'Error: 未解決の競合を先に解決してください。' >&2; return 1; fi; \
-        changes=$(git status --porcelain) || return $?; \
-        if [ -n \"$changes\" ]; then \
-            echo 'Error: 作業ツリーに変更があります。先にコミットまたはstashしてください。' >&2; \
-            git status --short; \
-            return 1; \
-        fi; \
+        git history-guard HEAD || return $?; \
         git fetch origin --prune || return $?; \
         if ! git remote set-head origin --auto; then \
             echo 'Error: originのデフォルトブランチを特定できません。' >&2; return 1; \
@@ -700,7 +728,8 @@
         if ! git rev-parse --verify --quiet \"${upstream}^{commit}\" >/dev/null; then \
             echo \"Error: rebase先 [$upstream] が見つかりません。\" >&2; return 1; \
         fi; \
-        printf '注意: ブランチ [%s] をrebaseします。共有済みコミットはpushに --force-with-lease が必要になる場合があります。\\n' \"$current_branch\"; \
+        git history-guard \"$upstream\" || return $?; \
+        printf '注意: ブランチ [%s] をrebaseします。ローカルのリモート追跡refに共有済みcommitがあれば停止します。\\n' \"$current_branch\"; \
         git rebase \"$upstream\"; \
         rebase_status=$?; \
         if [ \"$rebase_status\" -ne 0 ]; then \
@@ -741,8 +770,8 @@
     # --- 差分・修正 ---
     d = 40|差分・修正|差分を表示する / 使い方: git d
     dc = 41|差分・修正|ステージ済み差分を表示する / 使い方: git dc
-    uc = 44|差分・修正|直近コミットを取り消して変更をステージ状態で保持する（旧: git uncommit） / 使い方: git uc
-    ucs = 44|差分・修正|直近コミットを取り消し変更を未ステージ状態にする（旧: git uncommit-unstage） / 使い方: git ucs
+    uc = 44|差分・修正|確認後に直近コミットを取り消して変更をステージ状態で保持する（cleanな作業ツリー・未共有が条件） / 使い方: git uc
+    ucs = 44|差分・修正|確認後に直近コミットを取り消して変更を未ステージ状態にする（cleanな作業ツリー・未共有が条件） / 使い方: git ucs
     dfu = 46|差分・修正|fzfで未ステージ差分を選択して表示する / 使い方: git dfu
     dfs = 47|差分・修正|fzfでステージ済み差分を選択して表示する / 使い方: git dfs
     rangef = 48|差分・修正|2コミット間の変更ファイルを選択して表示する / 使い方: git rangef
@@ -753,7 +782,7 @@
     lga = 51|ログ・履歴|履歴を件数制限してグラフ表示（既定10件、--stat/-statで変更ファイル表示、--all/-allで全ブランチ） / 使い方: git lga [件数] [--stat|-stat] [--all|-all]
     lgf = 55|ログ・履歴|現在のブランチからたどれるコミットをfzfで検索して詳細表示する / 使い方: git lgf
     lgh = 56|ログ・履歴|差分内容から正規表現で検索する / 使い方: git lgh <検索語>
-    reflogf = 59|ログ・履歴|reflogから地点を選び現在のブランチを戻す（変更は未ステージで保持） / 使い方: git reflogf
+    reflogf = 59|ログ・履歴|cleanな作業ツリーでreflogから地点を選び、未共有履歴を確認後に戻す / 使い方: git reflogf
     filelogf = 60|ログ・履歴|ファイルを選択して履歴を表示する / 使い方: git filelogf
 
     # --- ブランチ整理 ---
@@ -788,4 +817,4 @@
     hhf = 106|分析・調査|fzfでコミットを選択してハッシュをコピーする / 使い方: git hhf
 
     # --- その他 ---
-    rdb = 113|その他|作業ツリーがcleanな状態でoriginの既定ブランチへrebaseする（変更があれば停止） / 使い方: git rdb
+    rdb = 113|その他|cleanな作業ツリーで未共有コミットをoriginの既定ブランチへrebaseする / 使い方: git rdb
