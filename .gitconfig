@@ -324,6 +324,30 @@
     brs = branch -a -vv --sort=-committerdate
     brm = branch -m
 
+    # 作成後にコミットがないマージ済みブランチを削除候補から除外
+    bclean-candidates = "!f() { \
+        [ \"$#\" -eq 3 ] || { echo 'Error: bclean-candidatesにはbase、default branch、current branchを指定してください。' >&2; return 2; }; \
+        base=$1; default_branch=$2; current=$3; \
+        merged=$(git branch --merged \"$base\" --format='%(refname:short)') || return $?; \
+        candidates=$(printf '%s\\n' \"$merged\" | \
+            awk -v default_branch=\"$default_branch\" -v current=\"$current\" '$0 != default_branch && $0 != current') || return $?; \
+        [ -n \"$candidates\" ] || return 0; \
+        printf '%s\\n' \"$candidates\" | while IFS= read -r branch; do \
+            [ -n \"$branch\" ] || continue; \
+            branch_ref=\"refs/heads/$branch\"; \
+            branch_tip=$(git rev-parse --verify \"$branch_ref^{commit}\") || exit $?; \
+            reflog=$(git reflog show --format='%H' \"$branch_ref\") || exit $?; \
+            creation_tip=$(printf '%s\\n' \"$reflog\" | tail -n 1); \
+            if [ -z \"$creation_tip\" ]; then \
+                printf '保持: %s (branch reflogがなく作成時点を確認できません)\\n' \"$branch\" >&2; \
+            elif [ \"$branch_tip\" = \"$creation_tip\" ]; then \
+                printf '保持: %s (作成後にコミットがありません)\\n' \"$branch\" >&2; \
+            else \
+                printf '%s\\n' \"$branch\"; \
+            fi; \
+        done; \
+    }; f"
+
     # デフォルトブランチへのマージ済みブランチを確認して削除
     bclean = !"_bclean() { \
         if ! git rev-parse --verify origin/HEAD >/dev/null 2>&1; then \
@@ -336,8 +360,7 @@
         git fetch origin --prune || return 1; \
         git show-ref --verify --quiet \"refs/remotes/origin/$default_branch\" || { echo 'Error: デフォルトブランチが見つかりません。' >&2; return 1; }; \
         current=$(git branch --show-current); \
-        branches=$(git branch --merged \"origin/$default_branch\" --format='%(refname:short)' | \
-            grep -Fxv \"$default_branch\" | grep -Fxv \"$current\"); \
+        branches=$(git bclean-candidates \"origin/$default_branch\" \"$default_branch\" \"$current\") || return $?; \
         if [ -z \"$branches\" ]; then echo '削除対象のマージ済みローカルブランチはありません。'; return 0; fi; \
         echo \"--- origin/$default_branch にマージ済みのブランチ ---\"; \
         printf '%s\\n' \"$branches\"; \
@@ -356,11 +379,11 @@
         default_ref=$(git symbolic-ref refs/remotes/origin/HEAD) || return 1; \
         default_branch=${default_ref#refs/remotes/origin/}; \
         current=$(git branch --show-current); \
-        candidates=$(git branch --merged \"origin/$default_branch\" --format='%(refname:short)' | \
-            grep -Fxv \"$default_branch\" | grep -Fxv \"$current\"); \
+        candidates=$(git bclean-candidates \"origin/$default_branch\" \"$default_branch\" \"$current\") || return $?; \
         [ -n \"$candidates\" ] || return 0; \
         branches=$(printf '%s\\n' \"$candidates\" | \
             fzf --multi --prompt='merged branches> ' \
+                --header='作成後にコミットのないブランチは候補外' \
                 --preview 'git log -3 --oneline --decorate --color=always {}'); \
         [ -n \"$branches\" ] || return 0; \
         printf '%s\\n' \"$branches\"; \
@@ -789,8 +812,8 @@
     br = 61|ブランチ整理|更新日時の新しい順にブランチを表示する / 使い方: git br
     brs = 62|ブランチ整理|リモート含むブランチ詳細一覧を表示する / 使い方: git brs
     brm = 63|ブランチ整理|ブランチ名を変更する / 使い方: git brm <新しいブランチ名>
-    bclean = 65|ブランチ整理|デフォルトブランチにマージ済みのブランチを確認後に削除する / 使い方: git bclean
-    bcleanf = 66|ブランチ整理|マージ済みブランチを選択して削除する / 使い方: git bcleanf
+    bclean = 65|ブランチ整理|作成後にコミットのないブランチを除外してマージ済みブランチを削除する / 使い方: git bclean
+    bcleanf = 66|ブランチ整理|作成後にコミットのないブランチを除外してマージ済みブランチを選択削除する / 使い方: git bcleanf
     brdf = 68|ブランチ整理|fzfでブランチを選択して削除する / 使い方: git brdf
     mergef = 69|ブランチ整理|fzfでブランチを選択してマージする / 使い方: git mergef
 
