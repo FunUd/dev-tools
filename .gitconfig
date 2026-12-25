@@ -133,22 +133,7 @@
     }; f"
 
     # --- 2. 基本操作・コミット ---
-    st = !"_st() { \
-        git status -sb; \
-        conflicts=$(git diff --name-only --diff-filter=U); \
-        if [ -n \"$conflicts\" ]; then \
-            echo; printf \"\\033[31m【CONFLICT】衝突しているファイルがあります:\\033[0m\\n\"; \
-            printf '%s\\n' \"$conflicts\" | sed 's/^/  /'; \
-        fi; \
-        stashes=$(git stash list 2>/dev/null | wc -l | tr -d ' '); \
-        if [ \"$stashes\" -gt 0 ]; then \
-            echo; printf \"\\033[36m【Stash】退避中: %s 件 (git sl で確認)\\033[0m\\n\" \"$stashes\"; \
-        fi; \
-        if git log -1 >/dev/null 2>&1; then \
-            echo; printf \"\\033[90m【Last Commit】\\033[0m\"; \
-            git log -1 --pretty=format:'%C(yellow)%h%Creset - %s %C(green)(%cr)%Creset'; echo; \
-        fi; \
-    }; _st"
+    st = status -sb
     cm = commit -m
     cma = commit --amend
     ca = commit --amend --no-edit
@@ -196,6 +181,51 @@
         printf 'Revert %s? [y/N] ' \"$commit\"; \
         read -r answer < /dev/tty; \
         case \"$answer\" in y|Y) git revert \"$commit\" ;; *) echo 'Cancelled.' ;; esac; \
+    }; f"
+
+    # fzfでHEADから連続したコミットを選び、変更を未ステージ状態に戻す
+    uncommitf = "!f() { \
+        current_branch=$(git symbolic-ref --quiet --short HEAD) || { echo 'Error: detached HEADでは実行できません。' >&2; return 1; }; \
+        rebase_merge=$(git rev-parse --git-path rebase-merge) || return $?; \
+        rebase_apply=$(git rev-parse --git-path rebase-apply) || return $?; \
+        if [ -d \"$rebase_merge\" ] || [ -d \"$rebase_apply\" ] || \
+            git rev-parse --verify --quiet MERGE_HEAD >/dev/null || \
+            git rev-parse --verify --quiet CHERRY_PICK_HEAD >/dev/null || \
+            git rev-parse --verify --quiet REVERT_HEAD >/dev/null; then \
+            echo 'Error: 進行中のrebase、merge、cherry-pick、revertを先に完了または中止してください。' >&2; return 1; \
+        fi; \
+        changes=$(git status --porcelain) || return $?; \
+        if [ -n \"$changes\" ]; then echo 'Error: 作業ツリーに変更があります。先にコミットまたは退避してください。' >&2; return 1; fi; \
+        history=$(git log --first-parent --color=never --format='%h %P%x09%s (%cr)' HEAD) || return $?; \
+        candidates=$(printf '%s\\n' \"$history\" | \
+            awk -F '\\t' '$1 ~ / / { split($1, parts, \" \"); print parts[1] \"\\t\" $2 }') || return $?; \
+        [ -n \"$candidates\" ] || { echo 'Error: 戻せるコミットがありません。(rootコミットのみ)' >&2; return 1; }; \
+        entries=$(printf '%s\\n' \"$candidates\" | \
+            fzf --multi --no-sort --delimiter='\\t' --with-nth=1.. \
+                --prompt='uncommit> ' \
+                --header='TabでHEADから連続したコミットを選択 / Enterで未ステージ状態に戻す' \
+                --preview 'git show --stat --oneline --decorate --color=always {1}'); \
+        fzf_status=$?; \
+        case \"$fzf_status\" in 0) ;; 1|130) return 0 ;; *) return \"$fzf_status\" ;; esac; \
+        [ -n \"$entries\" ] || return 0; \
+        count=$(printf '%s\\n' \"$entries\" | awk 'END { print NR }'); \
+        selected=$(printf '%s\\n' \"$entries\" | awk -F '\\t' '{ printf \"%s%s\", separator, $1; separator=\" \" } END { print \"\" }'); \
+        expected_log=$(git log --first-parent -n \"$count\" --format='%h' HEAD) || return $?; \
+        expected=$(printf '%s\\n' \"$expected_log\" | awk '{ printf \"%s%s\", separator, $1; separator=\" \" } END { print \"\" }') || return $?; \
+        if [ \"$selected\" != \"$expected\" ]; then \
+            echo 'Error: HEADから連続するコミットだけ選択できます。選択をやり直してください。' >&2; return 1; \
+        fi; \
+        oldest=$(printf '%s\\n' \"$entries\" | tail -n 1 | cut -f1); \
+        target=$(git rev-parse --verify --quiet \"${oldest}^1\") || { echo 'Error: rootコミットは取り消せません。' >&2; return 1; }; \
+        shared_refs=$(git for-each-ref --contains=\"$oldest\" --format='%(refname)' refs/remotes) || return $?; \
+        if [ -n \"$shared_refs\" ]; then \
+            printf 'Error: 選択範囲のコミットがリモート追跡ブランチに含まれます:\\n%s\\n' \"$shared_refs\" >&2; return 1; \
+        fi; \
+        printf '次の %s コミットを取り消し、変更を未ステージ状態にします:\\n' \"$count\"; \
+        git log --first-parent -n \"$count\" --format='  %h %s' HEAD || return $?; \
+        printf '履歴を書き換えます。push済み・共有済みでないことを確認してください。続行しますか? [y/N] '; \
+        read -r answer < /dev/tty || return 1; \
+        case \"$answer\" in y|Y) git reset --mixed \"$target\" ;; *) echo 'Cancelled.' ;; esac; \
     }; f"
 
     # fzfでfixup対象のコミットを選択してfixupコミットを作成
@@ -700,7 +730,7 @@
     cleanf = 17|切り替え・復元|fzfで未追跡ファイルを選択して削除する / 使い方: git cleanf
 
     # --- コミット・変更 ---
-    st = 20|コミット・変更|状態、コンフリクト、stash、直近コミットを表示 / 使い方: git st
+    st = 20|コミット・変更|ブランチと変更ファイルの状態を簡潔に表示 / 使い方: git st
     aa = 21|コミット・変更|全変更をステージングする / 使い方: git aa
     cm = 22|コミット・変更|メッセージ付きでコミットする / 使い方: git cm "<メッセージ>"
     cma = 23|コミット・変更|直近コミットを修正する / 使い方: git cma
@@ -711,6 +741,7 @@
     revertf = 36|コミット・変更|fzfでコミットを選択してrevertする / 使い方: git revertf
     fixupf = 37|コミット・変更|fzfでコミットを選択してfixupコミットを作成する / 使い方: git fixupf
     cherryf = 38|コミット・変更|fzfで複数コミットを選択してcherry-pickする / 使い方: git cherryf
+    uncommitf = 39|コミット・変更|HEADから連続したコミットを選択して未ステージ状態に戻す（履歴を書き換える） / 使い方: git uncommitf
 
     # --- 差分・修正 ---
     d = 40|差分・修正|差分を表示する / 使い方: git d
