@@ -752,6 +752,8 @@
             echo \"Error: rebase先 [$upstream] が見つかりません。\" >&2; return 1; \
         fi; \
         git history-guard \"$upstream\" || return $?; \
+        rebase_merge=$(git rev-parse --git-path rebase-merge) || return $?; \
+        rebase_apply=$(git rev-parse --git-path rebase-apply) || return $?; \
         printf '注意: ブランチ [%s] をrebaseします。ローカルのリモート追跡refに共有済みcommitがあれば停止します。\\n' \"$current_branch\"; \
         git rebase \"$upstream\"; \
         rebase_status=$?; \
